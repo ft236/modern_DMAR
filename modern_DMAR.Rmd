@@ -1,0 +1,5540 @@
+---
+title: "DMAR"
+output: html_document
+date: "2025-10-12"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+## R Markdown
+
+This is an R Markdown document. Markdown is a simple formatting syntax for authoring HTML, PDF, and MS Word documents. For more details on using R Markdown see <http://rmarkdown.rstudio.com>.
+
+When you click the **Knit** button a document will be generated that includes both content as well as the output of any embedded R code chunks within the document. You can embed an R code chunk like this:
+
+
+# M66 standards mass balance
+```{r}
+# Install and load the necessary package
+# If you don't have ggplot2, run this line first: install.packages("ggplot2")
+library(ggplot2)
+
+# Define the file path
+file_path <- "M66_stds.csv"
+
+# Read the CSV file, preserving the original column names
+df <- read.csv(file_path, check.names = FALSE)
+
+# --- THIS IS THE FIX ---
+# Manually convert the column from text to numeric.
+# Any blank cells or non-numeric text will beco.me 'NA'
+df$`Before-After Mass Procedure (g)` <- as.numeric(df$`Before-After Mass Procedure (g)`)
+# ---------------------
+
+# Now the plot will work, as the column is numeric
+ggplot(df, aes(x = `Before-After Mass Procedure (g)`)) +
+  geom_histogram(
+    binwidth = 0.025,  # You can adjust this binwidth as needed
+    color = "black",      # Color of the bin outlines
+    fill = "steelblue",   # Fill color of the bins
+    alpha = 0.7,
+    na.rm = TRUE          # This will safely ignore the NA values
+  ) +
+  labs(
+    title = "Histogram of M66 Mass Balance Standards",
+    x = "Mass Difference (g)",
+    y = "Frequency (Count)"
+  ) +
+  theme_minimal() # Use a clean, minimal theme
+
+# Save the plot to a file
+ggsave("m66_mass_balance_histogram.png", width = 8, height = 6, dpi = 300)
+
+print("Histogram saved as m66_mass_balance_histogram.png")
+```
+
+
+
+## Modern DMAR from 13 dust traps, but T02 only had one survey and had to be removed due to archaeological restrictions
+
+# Bar Graphs
+```{r}
+# Load the tidyverse package for data manipulation and visualization
+library(tidyverse)
+library(dplyr)
+library(ggplot2)
+
+# --- 1. Load Data ---
+df_dmar <- read.csv("Dust masses clean.csv")
+
+# --- 2. Data Cleaning and Statistics Calculation ---
+dmar_col_name <- "Accumulation.Rate..g.m2.yr."
+
+# Calculate Average, Median, Std Dev, Count, and Standard Error (SE)
+df_stats <- df_dmar %>%
+  # Filter out NA DMAR values
+  filter(!is.na(!!sym(dmar_col_name))) %>%
+  
+  # Group by Dust Trap ID
+  group_by(Dust.Trap) %>%
+  
+  # Calculate summary statistics
+  summarise(
+    Average_DMAR = mean(!!sym(dmar_col_name)),
+    Median_DMAR = median(!!sym(dmar_col_name)),
+    Std_Dev_DMAR = sd(!!sym(dmar_col_name)),
+    Count = n(),
+    .groups = 'drop'
+  ) %>%
+  
+  # Calculate Standard Error of the Mean (SE)
+  mutate(SE = Std_Dev_DMAR / sqrt(Count))
+
+# --- 3. Sort and Transform Data ---
+# Sort the data frame by Average DMAR in descending order
+df_sorted <- df_stats %>%
+  arrange(desc(Average_DMAR)) %>%
+  
+  # Convert Dust.Trap to a factor to maintain the sorted order in the plot
+  mutate(Dust.Trap = factor(Dust.Trap, levels = unique(Dust.Trap)))
+
+# Transform the data from wide to long format for grouped plotting
+df_long <- df_sorted %>%
+  select(Dust.Trap, Average_DMAR, Median_DMAR) %>%
+  pivot_longer(
+    cols = c(Average_DMAR, Median_DMAR),
+    names_to = "Metric",
+    values_to = "DMAR_Value"
+  )
+
+# --- FIX APPLIED HERE ---
+# Join the SE value back to the long data frame. We rename SE to SE_Value for clarity
+# and robustness against potential column naming conflicts.
+df_long <- df_long %>%
+  left_join(
+    df_sorted %>% select(Dust.Trap, SE) %>% rename(SE_Value = SE), 
+    by = "Dust.Trap"
+  ) %>%
+  
+  # Set the Error column: SE_Value for Average_DMAR, 0 for Median_DMAR
+  mutate(Error = if_else(Metric == "Average_DMAR", SE_Value, 0))
+# --- END FIX ---
+
+
+# --- 4. Generate Grouped Bar Graph ---
+bar_plot <- ggplot(df_long, aes(x = Dust.Trap, y = DMAR_Value, fill = Metric)) +
+  
+  # Add grouped bars
+  geom_bar(stat = "identity", position = position_dodge(width = 0.8), width = 0.7, color = "black") +
+  
+  # Add Standard Error bars (only for the Average DMAR since Error is 0 for Median)
+  geom_errorbar(
+    aes(ymin = DMAR_Value - Error, ymax = DMAR_Value + Error),
+    position = position_dodge(width = 0.8),
+    width = 0.25, # Width of the horizontal error bar caps
+    linewidth = 0.7
+  ) +
+  
+  # Add value labels above the bars
+  geom_text(
+    aes(label = sprintf("%.1f", DMAR_Value)),
+    position = position_dodge(width = 0.8),
+    vjust = -0.5,
+    size = 3.5
+  ) +
+  
+  # Customize labels and theme
+  scale_fill_manual(
+    values = c("Average_DMAR" = "#0077b6", "Median_DMAR" = "#ff6b6b"),
+    labels = c("Average DMAR (±SE)", "Median DMAR")
+  ) +
+  labs(
+    title = "Comparison of Average and Median DMAR with Standard Error",
+    x = "Dust Trap ID (Sorted by Average DMAR)",
+    y = expression(paste("DMAR (g/", m^2, "/yr)")),
+    fill = "DMAR Metric"
+  ) +
+  
+  # Clean up the theme
+  theme_minimal() +
+  theme(
+    plot.title = element_text(hjust = 0.5, face = "bold"),
+    axis.text.x = element_text(angle = 0, hjust = 0.5),
+    panel.grid.major.x = element_blank()
+  ) +
+  
+  # Adjust y-axis limit to accommodate labels and error bars
+  ylim(0, max(df_long$DMAR_Value + df_long$Error) * 1.1)
+
+# Display the plot
+print(bar_plot)
+
+# To save the plot:
+# ggsave("dmar_average_vs_median_bar_graph_with_SE.png", plot = bar_plot, width = 14, height = 7, units = "in")
+```
+
+# DMAR Bar Graphs with SD
+```{r}
+# Load necessary libraries
+library(tidyverse)
+library(dplyr)
+library(ggplot2)
+
+# --- 1. Load Data ---
+# IMPORTANT: Ensure 'Dust masses clean.csv' is in your R working directory
+df_dmar <- read.csv("Dust masses clean.csv")
+
+# --- 2. Data Cleaning and Statistics Calculation ---
+dmar_col_name <- "Accumulation.Rate..g.m2.yr."
+
+# Calculate Average, Median, and Standard Deviation (SD)
+df_stats <- df_dmar %>%
+  # Filter out NA DMAR values
+  filter(!is.na(!!sym(dmar_col_name))) %>%
+  
+  # Group by Dust Trap ID
+  group_by(Dust.Trap) %>%
+  
+  # Calculate summary statistics: Mean, Median, and SD
+  summarise(
+    Average_DMAR = mean(!!sym(dmar_col_name)),
+    Median_DMAR = median(!!sym(dmar_col_name)),
+    SD = sd(!!sym(dmar_col_name)), # Standard Deviation
+    .groups = 'drop'
+  )
+
+# --- 3. Sort and Transform Data ---
+# Sort the data frame by Average DMAR in descending order
+df_sorted <- df_stats %>%
+  arrange(desc(Average_DMAR)) %>%
+  
+  # Convert Dust.Trap to a factor to maintain the sorted order in the plot
+  mutate(Dust.Trap = factor(Dust.Trap, levels = unique(Dust.Trap)))
+
+# Transform the data from wide to long format for grouped plotting
+df_long <- df_sorted %>%
+  select(Dust.Trap, Average_DMAR, Median_DMAR, SD) %>%
+  pivot_longer(
+    cols = c(Average_DMAR, Median_DMAR),
+    names_to = "Metric",
+    values_to = "DMAR_Value"
+  )
+
+# NOTE: Since the request is to show SD for BOTH average and median, 
+# we use the single SD column calculated in df_stats (which is already joined) 
+# as the error for all bars. The column 'SD' is the error term.
+
+# --- 4. Generate Grouped Bar Graph ---
+bar_plot <- ggplot(df_long, aes(x = Dust.Trap, y = DMAR_Value, fill = Metric)) +
+  
+  # Add grouped bars
+  geom_bar(stat = "identity", position = position_dodge(width = 0.8), width = 0.7, color = "black") +
+  
+  # Add Standard Deviation error bars for BOTH Average and Median
+  geom_errorbar(
+    # The 'SD' column from df_long is used as the error term for all bars
+    aes(ymin = DMAR_Value - SD, ymax = DMAR_Value + SD), 
+    position = position_dodge(width = 0.8),
+    width = 0.25, # Width of the horizontal error bar caps
+    linewidth = 0.7
+  ) +
+  
+  # Add value labels above the bars
+  geom_text(
+    aes(label = sprintf("%.1f", DMAR_Value)),
+    position = position_dodge(width = 0.8),
+    vjust = -0.5,
+    size = 3.5
+  ) +
+  
+  # Customize labels and theme
+  scale_fill_manual(
+    values = c("Average_DMAR" = "#0077b6", "Median_DMAR" = "#ff6b6b"),
+    # Update legend to reflect SD for both metrics
+    labels = c("Average DMAR (±SD)", "Median DMAR (±SD)")
+  ) +
+  labs(
+    title = "Comparison of Average and Median DMAR with Standard Deviation",
+    x = "Dust Trap ID", # (Sorted by Average DMAR)
+    # Use expression() for LaTeX-style formatting for g/m²/yr
+    y = expression(paste("DMAR (g/", m^2, "/yr)")),
+    fill = "DMAR"
+  ) +
+  
+  # Clean up the theme
+  theme_minimal() +
+  theme(
+    plot.title = element_text(hjust = 0.5, face = "bold"),
+    axis.text.x = element_text(angle = 0, hjust = 0.5),
+    panel.grid.major.x = element_blank()
+  ) +
+  
+  # Adjust y-axis limit to accommodate labels and error bars
+  ylim(0, max(df_long$DMAR_Value + df_long$SD) * 1.1)
+
+# Display the plot
+print(bar_plot)
+
+# To save the plot:
+ #ggsave("dmar_average_vs_median_bar_graph_with_SD_2.png", plot = bar_plot, width = 14, height = 7, units = "in")
+```
+
+
+Preliminary maps
+```{r}
+# Load necessary libraries
+# install.packages(c("tidyverse", "ggplot2", "scales"))
+library(tidyverse)
+library(ggplot2)
+library(scales)
+
+# --- 1. Load Data ---
+# Ensure both CSV files are in your R working directory
+df_dmar <- read.csv("Dust masses clean.csv")
+df_locations <- read.csv("Dust Traps - Locations.csv")
+
+# --- 2. Calculate Average and Median DMAR ---
+dmar_col_name <- "Accumulation.Rate..g.m2.yr."
+
+df_stats <- df_dmar %>%
+  # Filter out NA DMAR values
+  filter(!is.na(!!sym(dmar_col_name))) %>%
+  
+  # Group by Dust Trap ID (from the DMAR file)
+  group_by(Dust.Trap) %>%
+  
+  # Calculate summary statistics: Average and Median
+  summarise(
+    Average_DMAR = mean(!!sym(dmar_col_name)),
+    Median_DMAR = median(!!sym(dmar_col_name)),
+    .groups = 'drop'
+  )
+
+# --- 3. Prepare Map Data ---
+# Select and rename location columns for merging
+df_locations_clean <- df_locations %>%
+  select(
+    Dust.Trap = Dust.Trap.ID, 
+    Latitude = Latitude..degrees., 
+    Longitude = Longitude..degrees.
+  )
+
+# Merge DMAR stats with location data
+df_map_wide <- left_join(df_locations_clean, df_stats, by = "Dust.Trap")
+
+# --- 4. Transform to Long Format for Facetting ---
+df_map_long <- df_map_wide %>%
+  # Pivot the DMAR columns into a single column
+  pivot_longer(
+    cols = c(Average_DMAR, Median_DMAR),
+    names_to = "DMAR_Type",
+    values_to = "DMAR_Value"
+  ) %>%
+  
+  # Clean up the DMAR Type labels for the plot title
+  mutate(
+    DMAR_Type = gsub("_DMAR", "", DMAR_Type),
+    DMAR_Type = factor(DMAR_Type, levels = c("Average", "Median"))
+  )
+
+# --- 5. Generate Side-by-Side Spatial Maps ---
+
+# Calculate the global max/min DMAR for consistent size/color scaling across both facets
+max_dmar <- max(df_map_long$DMAR_Value, na.rm = TRUE)
+min_dmar <- min(df_map_long$DMAR_Value, na.rm = TRUE)
+
+# Define a scaling factor for the point size (visually separate the points)
+# Points will range from 3 (min) to 15 (max)
+size_scale <- 3 + (15 - 3) * (df_map_long$DMAR_Value - min_dmar) / (max_dmar - min_dmar)
+
+spatial_map <- ggplot(df_map_long, aes(x = Longitude, y = Latitude)) +
+  
+  # Add scatter points
+  geom_point(
+    aes(color = DMAR_Value, size = DMAR_Value),
+    shape = 21, # Use a filled circle shape with a black outline
+    fill = "black", 
+    stroke = 0.8
+  ) +
+  
+  # Set the aesthetics: color and size mapped to DMAR_Value
+  scale_color_viridis_c(
+    name = expression(paste("DMAR (g/", m^2, "/yr)")),
+    direction = -1, # Darker color for higher values
+    option = "plasma" # Choose a color palette
+  ) +
+  scale_size(
+    range = c(3, 15), 
+    guide = "none" # Remove the redundant size legend
+  ) +
+  
+  # Add annotations (Dust Trap ID and DMAR Value)
+  geom_text(
+    aes(label = paste0(Dust.Trap, "\n(", round(DMAR_Value, 1), ")")),
+    size = 3.5,
+    vjust = -1.2, # Position text above the point
+    color = "black"
+  ) +
+  
+  # Facet the plot into two side-by-side maps
+  facet_wrap(~ DMAR_Type, ncol = 2) +
+  
+  # Title and Labels
+  labs(
+    title = "Spatial Distribution of Dust Traps by Average vs. Median DMAR",
+    x = "Longitude (degrees)",
+    y = "Latitude (degrees)"
+  ) +
+  
+  # Coordinate settings for map aspect ratio
+  coord_fixed() +
+  
+  # Theme customization
+  theme_minimal() +
+  theme(
+    plot.title = element_text(hjust = 0.5, face = "bold"),
+    strip.text = element_text(size = 14, face = "bold"), # Facet titles
+    legend.position = "bottom"
+  )
+
+# Display the map
+print(spatial_map)
+
+# To save the map as an SVG file:
+# ggsave("dmar_spatial_comparison_R_map.svg", plot = spatial_map, width = 12, height = 7, units = "in")
+```
+
+Preliminary 2 maps
+```{r}
+# Load necessary libraries
+# install.packages(c("tidyverse", "ggplot2", "scales"))
+library(tidyverse)
+library(ggplot2)
+library(scales)
+
+# --- 1. Load Data ---
+# Ensure both CSV files are in your R working directory
+# We assume the second uploaded file is the full DMAR data with locations
+df_dmar <- read.csv("Dust masses clean.csv")
+df_locations <- read.csv("Dust Traps - Locations.csv")
+
+
+# --- 2. Calculate Average and Median DMAR ---
+dmar_col_name <- "Accumulation.Rate..g.m2.yr."
+
+# Note: The DMAR file contains a 'Dust.Trap' column, but the original file had 'Sample ID' needing parsing.
+# Assuming the file structure I worked with previously where the DMAR file *also* contained location data:
+df_stats <- df_dmar %>%
+  # Filter out NA DMAR values
+  filter(!is.na(!!sym(dmar_col_name))) %>%
+  
+  # Group by the Dust Trap column (which is present in the revised file)
+  group_by(Dust.Trap) %>%
+  
+  # Calculate summary statistics: Average and Median
+  summarise(
+    Average_DMAR = mean(!!sym(dmar_col_name)),
+    Median_DMAR = median(!!sym(dmar_col_name)),
+    Longitude = first(Longitude..degrees.), # Retrieve location data
+    Latitude = first(Latitude..degrees.),
+    .groups = 'drop'
+  )
+
+# --- 3. Transform to Long Format for Facetting ---
+df_map_long <- df_stats %>%
+  # Pivot the DMAR columns into a single column
+  pivot_longer(
+    cols = c(Average_DMAR, Median_DMAR),
+    names_to = "DMAR_Type",
+    values_to = "DMAR_Value"
+  ) %>%
+  
+  # Clean up the DMAR Type labels for the plot title and facet labels
+  mutate(
+    DMAR_Type = gsub("_DMAR", " DMAR", DMAR_Type),
+    DMAR_Type = factor(DMAR_Type, levels = c("Average DMAR", "Median DMAR"))
+  )
+
+# --- 4. Generate Side-by-Side Spatial Maps ---
+
+# Calculate the global max/min DMAR for consistent scaling
+max_dmar <- max(df_map_long$DMAR_Value, na.rm = TRUE)
+min_dmar <- min(df_map_long$DMAR_Value, na.rm = TRUE)
+
+# The map generation logic
+spatial_map <- ggplot(df_map_long, aes(x = Longitude, y = Latitude)) +
+  
+  # Add scatter points where size and color are mapped to DMAR_Value
+  geom_point(
+    aes(color = DMAR_Value, size = DMAR_Value),
+    shape = 21, 
+    fill = "black", 
+    stroke = 0.8
+  ) +
+  
+  # Set the aesthetics: color and size
+  scale_color_viridis_c(
+    name = expression(paste("DMAR (g/", m^2, "/yr)")),
+    direction = -1, 
+    option = "plasma" # Use a visually distinct color palette
+  ) +
+  scale_size(
+    range = c(3, 15), # Define the range of point sizes
+    guide = "none" # Remove the redundant size legend
+  ) +
+  
+  # Add annotations (Dust Trap ID and DMAR Value)
+  geom_text(
+    aes(label = paste0(Dust.Trap, "\n(", round(DMAR_Value, 1), ")")),
+    size = 3.5,
+    vjust = -1.2, # Position text above the point
+    color = "black"
+  ) +
+  
+  # Facet the plot into two side-by-side maps
+  facet_wrap(~ DMAR_Type, ncol = 2) +
+  
+  # Title and Labels
+  labs(
+    title = "Spatial Distribution of Dust Traps: Average vs. Median DMAR",
+    x = "Longitude (degrees)",
+    y = "Latitude (degrees)"
+  ) +
+  
+  # Coordinate settings for map aspect ratio (important for spatial data)
+  coord_fixed() +
+  
+  # Theme customization
+  theme_minimal() +
+  theme(
+    plot.title = element_text(hjust = 0.5, face = "bold"),
+    strip.text = element_text(size = 14, face = "bold"), # Facet titles
+    legend.position = "bottom"
+  )
+
+# Display the map
+print(spatial_map)
+
+# To save the map as an SVG file:
+# ggsave("dmar_spatial_comparison_final.svg", plot = spatial_map, width = 12, height = 7, units = "in")
+```
+
+
+
+
+
+# Load to create bar graphs
+```{r}
+
+# Load the data
+df <- read.csv('Dust masses clean.csv')
+
+# Display the first few rows to understand the structure
+print(head(df))
+print(dim(df))
+```
+
+```{r}
+
+# Check column names
+print(colnames(df))
+
+# Check unique dust traps
+print(unique(df$Dust.Trap))
+
+#-------------
+
+
+# Calculate Average DMAR, Median DMAR, and SE for each dust trap
+# DMAR appears to be "Accumulation.Rate..g.m2.day."
+
+# Remove empty dust trap names and convert to numeric
+df_clean <- df[df$Dust.Trap != "", ]
+df_clean$DMAR <- as.numeric(df_clean$Accumulation.Rate..g.m2.day.)
+
+# Remove NA values
+df_clean <- df_clean[!is.na(df_clean$DMAR), ]
+
+# Calculate statistics by dust trap
+library(dplyr)
+
+stats <- df_clean %>%
+  group_by(Dust.Trap) %>%
+  summarise(
+    Average_DMAR = mean(DMAR, na.rm = TRUE),
+    Median_DMAR = median(DMAR, na.rm = TRUE),
+    SE = sd(DMAR, na.rm = TRUE) / sqrt(n()),
+    n = n()
+  ) %>%
+  arrange(desc(Average_DMAR))
+
+print(stats)
+
+#-------------
+
+# Create grouped bar graph with error bars
+library(ggplot2)
+
+# Reshape data for grouped bar plot
+library(tidyr)
+
+stats_long <- stats %>%
+  pivot_longer(cols = c(Average_DMAR, Median_DMAR), 
+               names_to = "Metric", 
+               values_to = "Value")
+
+# Add SE column (only for Average_DMAR)
+stats_long$SE_value <- ifelse(stats_long$Metric == "Average_DMAR", stats_long$SE, NA)
+
+# Create the plot
+p <- ggplot(stats_long, aes(x = factor(Dust.Trap, levels = stats$Dust.Trap), 
+                             y = Value, 
+                             fill = Metric)) +
+  geom_bar(stat = "identity", position = position_dodge(width = 0.8), width = 0.7) +
+  geom_errorbar(aes(ymin = Value, ymax = Value + SE_value), 
+                position = position_dodge(width = 0.8), 
+                width = 0.25,
+                na.rm = TRUE) +
+  labs(title = "Average and Median DMAR by Dust Trap",
+       x = "Dust Trap",
+       y = "DMAR (g/m²/day)",
+       fill = "Metric") +
+  scale_fill_manual(values = c("Average_DMAR" = "#4472C4", "Median_DMAR" = "#ED7D31"),
+                    labels = c("Average DMAR", "Median DMAR")) +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 0, hjust = 0.5),
+        plot.title = element_text(hjust = 0.5, face = "bold"),
+        legend.position = "top")
+
+print(p) # # Average and Median DMAR in g/m^2/day
+
+#---------
+
+
+
+```
+
+```{r}
+
+# Calculate Average DMAR, Median DMAR, and SE for each dust trap using annual rates
+# DMAR in g/m^2/yr is "Accumulation.Rate..g.m2.yr."
+
+# Remove empty dust trap names and convert to numeric
+df_clean <- df[df$Dust.Trap != "", ]
+df_clean$DMAR_annual <- as.numeric(df_clean$Accumulation.Rate..g.m2.yr.)
+
+# Remove NA values
+df_clean <- df_clean[!is.na(df_clean$DMAR_annual), ]
+
+# Calculate statistics by dust trap
+stats_annual <- df_clean %>%
+  group_by(Dust.Trap) %>%
+  summarise(
+    Average_DMAR = mean(DMAR_annual, na.rm = TRUE),
+    Median_DMAR = median(DMAR_annual, na.rm = TRUE),
+    SE_Average = sd(DMAR_annual, na.rm = TRUE) / sqrt(n()),
+    SE_Median = sd(DMAR_annual, na.rm = TRUE) / sqrt(n()),  # Using same SE calculation for median
+    n = n()
+  ) %>%
+  arrange(desc(Average_DMAR))
+
+print(stats_annual)
+```
+
+```{r}
+
+# Reshape data for grouped bar plot with both error bars
+stats_long_annual <- stats_annual %>%
+  pivot_longer(cols = c(Average_DMAR, Median_DMAR), 
+               names_to = "Metric", 
+               values_to = "Value")
+
+# Add SE column for both metrics
+stats_long_annual$SE_value <- ifelse(stats_long_annual$Metric == "Average_DMAR", 
+                                      stats_long_annual$SE_Average, 
+                                      stats_long_annual$SE_Median)
+
+# Create the plot
+p <- ggplot(stats_long_annual, aes(x = factor(Dust.Trap, levels = stats_annual$Dust.Trap), 
+                                    y = Value, 
+                                    fill = Metric)) +
+  geom_bar(stat = "identity", position = position_dodge(width = 0.8), width = 0.7) +
+  geom_errorbar(aes(ymin = Value, ymax = Value + SE_value), 
+                position = position_dodge(width = 0.8), 
+                width = 0.25,
+                na.rm = TRUE) +
+  labs(title = "Average and Median DMAR by Dust Trap",
+       x = "Dust Trap",
+       y = expression(paste("DMAR (g/m"^"2", "/yr)")),
+       fill = "") +
+  scale_fill_manual(values = c("Average_DMAR" = "#4472C4", "Median_DMAR" = "#ED7D31"),
+                    labels = c("Average DMAR", "Median DMAR")) +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 0, hjust = 0.5, size = 11),
+        axis.text.y = element_text(size = 10),
+        axis.title = element_text(size = 12),
+        plot.title = element_text(hjust = 0.5, face = "bold", size = 14),
+        legend.position = "top",
+        legend.text = element_text(size = 11))
+
+print(p) # Average and Median DMAR in g/m^2/yr
+```
+# spatial distribution
+```{r}
+
+#load libraries
+
+
+
+
+# First, let's get the unique location data for each dust trap with their DMAR values
+location_data <- df_clean %>%
+  group_by(Dust.Trap) %>%
+  summarise(
+    Latitude = first(as.numeric(Latitude..degrees.)),
+    Longitude = first(as.numeric(Longitude..degrees.)),
+    Average_DMAR = mean(DMAR_annual, na.rm = TRUE),
+    Median_DMAR = median(DMAR_annual, na.rm = TRUE)
+  ) %>%
+  filter(Dust.Trap != "")
+
+print(location_data)
+
+
+```
+
+```{r}
+
+# Get all dust traps including those not in df_clean
+all_location_data <- df %>%
+  filter(Dust.Trap != "") %>%
+  group_by(Dust.Trap) %>%
+  summarise(
+    Latitude = first(as.numeric(Latitude..degrees.)),
+    Longitude = first(as.numeric(Longitude..degrees.))
+  )
+
+# Merge with DMAR statistics
+location_dmar <- left_join(all_location_data, stats_annual, by = "Dust.Trap")
+
+print(location_dmar)
+print(paste("Number of dust traps:", nrow(location_dmar)))
+```
+
+```{r}
+
+# Check for remaining dust traps
+all_traps <- unique(df$Dust.Trap[df$Dust.Trap != ""])
+print(paste("All dust traps:", paste(all_traps, collapse=", ")))
+print(paste("Traps with DMAR data:", paste(stats_annual$Dust.Trap, collapse=", ")))
+
+# Get missing traps
+missing_traps <- setdiff(all_traps, stats_annual$Dust.Trap)
+print(paste("Missing traps:", paste(missing_traps, collapse=", ")))
+```
+
+```{r}
+
+# Recalculate stats for ALL dust traps
+stats_all <- df_clean %>%
+  group_by(Dust.Trap) %>%
+  summarise(
+    Average_DMAR = mean(DMAR_annual, na.rm = TRUE),
+    Median_DMAR = median(DMAR_annual, na.rm = TRUE),
+    SE_Average = sd(DMAR_annual, na.rm = TRUE) / sqrt(n()),
+    SE_Median = sd(DMAR_annual, na.rm = TRUE) / sqrt(n()),
+    n = n()
+  ) %>%
+  arrange(desc(Average_DMAR))
+
+# Get location data for all traps
+all_location_data <- df %>%
+  filter(Dust.Trap != "") %>%
+  group_by(Dust.Trap) %>%
+  summarise(
+    Latitude = first(as.numeric(Latitude..degrees.)),
+    Longitude = first(as.numeric(Longitude..degrees.))
+  )
+
+# Merge with DMAR statistics
+location_dmar_all <- left_join(all_location_data, stats_all, by = "Dust.Trap")
+
+print(location_dmar_all)
+```
+
+```{r}
+
+# Check how many rows we have
+print(paste("Total rows in location_dmar_all:", nrow(location_dmar_all)))
+
+# Check for T08-T14
+check_traps <- c("T08", "T09", "T10", "T11", "T12", "T13", "T14")
+for(trap in check_traps) {
+  trap_data <- df[df$Dust.Trap == trap, ]
+  if(nrow(trap_data) > 0) {
+    print(paste(trap, "- Rows:", nrow(trap_data), 
+                "Lat:", trap_data$Latitude..degrees.[1],
+                "Lon:", trap_data$Longitude..degrees.[1]))
+  }
+}
+```
+
+```{r}
+
+# The issue is that location_dmar_all only shows 6 rows but should show 13
+# Let's rebuild it properly
+location_dmar_complete <- df %>%
+  filter(Dust.Trap != "") %>%
+  mutate(DMAR_annual = as.numeric(Accumulation.Rate..g.m2.yr.)) %>%
+  group_by(Dust.Trap) %>%
+  summarise(
+    Latitude = first(as.numeric(Latitude..degrees.)),
+    Longitude = first(as.numeric(Longitude..degrees.)),
+    Average_DMAR = mean(DMAR_annual, na.rm = TRUE),
+    Median_DMAR = median(DMAR_annual, na.rm = TRUE),
+    n = sum(!is.na(DMAR_annual))
+  ) %>%
+  filter(!is.na(Latitude) & !is.na(Longitude))
+
+print(location_dmar_complete)
+print(paste("Total dust traps:", nrow(location_dmar_complete)))
+```
+
+# mapping
+```{r}
+
+# Install and load necessary mapping packages
+library(sf)
+library(maps)
+library(ggplot2)
+library(gridExtra)
+
+# Create sf object from location data
+dust_traps_sf <- st_as_sf(location_dmar_complete, 
+                           coords = c("Longitude", "Latitude"), 
+                           crs = 4326)
+
+# Get Arizona state boundary
+arizona <- map_data("state", region = "arizona")
+
+print("Spatial data prepared for mapping")
+print(paste("Latitude range:", min(location_dmar_complete$Latitude), "to", max(location_dmar_complete$Latitude)))
+print(paste("Longitude range:", min(location_dmar_complete$Longitude), "to", max(location_dmar_complete$Longitude)))
+```
+
+```{r}
+# Install sf package for spatial mapping
+#install.packages("sf", repos="https://cran.rstudio.com/", dependencies = TRUE, Ncpus = 4)
+print("sf package installed successfully")
+```
+
+```{r}
+# Try using base R and ggplot2 for mapping instead
+library(ggplot2)
+library(gridExtra)
+library(maps)
+
+# Get Arizona state boundary
+arizona <- map_data("state", region = "arizona")
+
+# Create two maps side by side
+p1 <- ggplot() +
+  geom_polygon(data = arizona, aes(x = long, y = lat, group = group), 
+               fill = "white", color = "black", linewidth = 0.5) +
+  geom_point(data = location_dmar_complete, 
+             aes(x = Longitude, y = Latitude, size = Average_DMAR, color = Average_DMAR),
+             alpha = 0.7) +
+  scale_color_gradient(low = "yellow", high = "red", name = "Average DMAR\
+(g/m²/yr)") +
+  scale_size_continuous(range = c(3, 15), name = "") +  # removed name = Average DMAR\
+#(g/m²/yr)
+  
+  scale_x_continuous(breaks = seq(-111.9, -111, by = 0.4), limits = c(-111.9, -111)) +
+  scale_y_continuous(breaks = seq(34.8, 36.8, by = 0.2), limits = c(34.8, 36.8)) +
+  
+  
+  
+  geom_text(data = location_dmar_complete, 
+            aes(x = Longitude, y = Latitude, label = Dust.Trap), # removed Dust.Trap from label
+            size = 3, vjust = -1.5) +
+ # coord_fixed(1.3, xlim = c(-112, -111), ylim = c(34.5, 37.2)) +
+  labs(title = "", # Average DMAR Spatial Distribution
+       x = "Longitude (degrees)", y = "Latitude (degrees)") +
+  theme_minimal() +
+  theme(legend.position = "right")
+
+p2 <- ggplot() +
+  geom_polygon(data = arizona, aes(x = long, y = lat, group = group), 
+               fill = "white", color = "black", linewidth = 0.5) +
+  geom_point(data = location_dmar_complete, 
+             aes(x = Longitude, y = Latitude, size = Median_DMAR, color = Median_DMAR),
+             alpha = 0.7) +
+  scale_color_gradient(low = "lightblue", high = "darkblue", name = "Median DMAR\
+(g/m²/yr)") +
+  scale_size_continuous(range = c(3, 15), name = "") + # removed name = Median DMAR\
+#(g/m²/yr)
+  
+  scale_x_continuous(breaks = seq(-111.9, -111, by = 0.4), limits = c(-111.9, -111)) +
+  scale_y_continuous(breaks = seq(34.8, 36.8, by = 0.2), limits = c(34.8, 36.8)) +
+  
+  geom_text(data = location_dmar_complete, 
+            aes(x = Longitude, y = Latitude, label = Dust.Trap), #removed Dust.Trap from label
+            size = 3, vjust = -1.5) +
+#  coord_fixed(1.3, xlim = c(-112, -111), ylim = c(34.5, 37.2)) +
+  labs(title = "", # Median DMAR Spatial Distribution
+       x = "Longitude (degrees)", y = "Latitude (degrees)") +
+  theme_minimal() +
+  theme(legend.position = "right")
+
+# Combine plots side by side
+combined_plot <- grid.arrange(p1, p2, ncol = 2)
+
+print("Maps generated successfully")
+```
+# save file
+```{r}
+# Save the plot as an EPS file using ggsave()
+#    Specify the filename with the .eps extension
+#    You can also specify width, height, and units
+# ggsave("DMARmap_combined.eps", plot = combined_plot, device = "eps", width = 6, height = 5, units = "in")
+
+# ggsave("DMARmap_combined.svg", plot = combined_plot, device = "svg", width = 6, height = 5, units = "in")
+
+ggsave("DMARmap_combined_2.pdf", plot = combined_plot, device = "pdf", width = 6, height = 5, units = "in")
+
+```
+
+# Monthly Dust Collection by Site. Average DMAR (g/m^2/yr).
+
+```{r}
+# Load necessary libraries
+# If you haven't installed them, run: install.packages(c("tidyverse", "lubridate", "scales"))
+library(tidyverse)
+library(lubridate)
+library(dplyr)
+library(ggplot2)
+library(scales) # Explicitly load scales to ensure 'squish' is available
+
+# --- 1. Load Data ---
+# Ensure 'Dust masses clean.csv' is in your R working directory
+df_dmar <- read.csv("Dust masses clean.csv")
+
+# --- 2. Data Cleaning and Preparation ---
+dmar_col_name <- "Accumulation.Rate..g.m2.yr."
+
+# Clean data, extract date components, and calculate monthly average DMAR
+df_heatmap_data <- df_dmar %>%
+  
+  # Remove rows where DMAR is NA
+  filter(!is.na(!!sym(dmar_col_name))) %>%
+  
+  # Extract the collection date from Sample.ID (assuming format TnnYYMMDD)
+  mutate(
+    Date_String = sub("T[0-9]{2}", "", Sample.ID),
+    # Prepend '20' to get a four-digit year (e.g., 230408 -> 20230408)
+    # The ifelse is removed for simplicity, assuming dates are correctly formatted
+    Collection_Date = ymd(paste0("20", Date_String))
+  ) %>%
+  
+  # Create a 'Start Date' for the collection period by subtracting the interval
+  mutate(
+    Start_Date = Collection_Date - days(Sampling.interval..days.),
+    # Use the Start_Date to define the month for aggregation
+    Sampling_Month_Year = floor_date(Start_Date, "month")
+  ) %>%
+  
+  # Select only essential columns and rename DMAR column
+  select(
+    Dust.Trap, 
+    DMAR = !!sym(dmar_col_name), 
+    Sampling_Month_Year
+  ) %>%
+  
+  # Aggregate (average) DMAR for each Dust Trap and Month/Year combination
+  group_by(Dust.Trap, Sampling_Month_Year) %>%
+  summarise(
+    Avg_DMAR_Monthly = mean(DMAR, na.rm = TRUE),
+    .groups = 'drop'
+  )
+
+# --- 3. Final Data Formatting for Plotting ---
+
+# Create ordered factors for the axes
+df_heatmap_final <- df_heatmap_data %>%
+  
+  # Format the date for the X-axis label (e.g., "Apr 23")
+  mutate(
+    Month_Year_Label = format(Sampling_Month_Year, "%b %y"),
+    
+    # Convert Dust.Trap to a factor and order it manually (T13, T12, ..., T01)
+    Dust.Trap = factor(Dust.Trap, 
+                       levels = rev(unique(sort(Dust.Trap))))
+  ) %>%
+  
+  # Order the X-axis labels chronologically
+  arrange(Sampling_Month_Year) %>%
+  mutate(Month_Year_Label = factor(Month_Year_Label, 
+                                   levels = unique(Month_Year_Label)))
+
+# --- 4. Generate Heatmap ---
+
+heatmap_plot <- ggplot(df_heatmap_final, aes(x = Month_Year_Label, y = Dust.Trap, fill = Avg_DMAR_Monthly)) +
+  
+  # 1. Add the tiles (the heatmap cells)
+  geom_tile(color = "white", linewidth = 0.5) +
+  
+  # 2. Add value labels to the tiles (DMAR value)
+  geom_text(aes(label = round(Avg_DMAR_Monthly, 0)), 
+            color = "white", 
+            size = 3) +
+  
+  # 3. Define the color scale (FIXED: using scales::squish)
+  scale_fill_viridis_c(
+    name = expression(paste("Annualized DMAR (g/", m^2, "/yr)")),
+    option = "plasma", 
+    direction = 1,     
+    limits = c(0, max(df_heatmap_final$Avg_DMAR_Monthly) * 1.05),
+    oob = scales::squish # Using the fully qualified call
+  ) +
+  
+  # 4. Customize plot labels and theme
+  labs(
+    title = "Monthly Dust Collection by Site: Temporal and Spatial Patterns",
+    x = "Sampling Month/Year (Start Date of Interval)",
+    y = "Dust Trap ID"
+  ) +
+  
+  theme_minimal() +
+  theme(
+    plot.title = element_text(hjust = 0.5, face = "bold"),
+    axis.text.x = element_text(angle = 45, hjust = 1, size = 10),
+    axis.text.y = element_text(face = "bold"),
+    panel.grid.major = element_blank(),
+    panel.border = element_rect(color = "black", fill = NA, linewidth = 1)
+  )
+
+# Display the plot
+print(heatmap_plot)
+```
+
+# Generate Heatmap for Median DMAR
+```{r}
+# Load necessary libraries
+# If you haven't installed them, run: install.packages(c("tidyverse", "lubridate", "scales"))
+library(tidyverse)
+library(lubridate)
+library(dplyr)
+library(ggplot2)
+library(scales) # Explicitly load scales to ensure 'squish' is available
+
+# --- 1. Load Data ---
+# Ensure 'Dust masses clean.csv' is in your R working directory
+df_dmar <- read.csv("Dust masses clean.csv")
+
+# --- 2. Data Cleaning and Preparation ---
+dmar_col_name <- "Accumulation.Rate..g.m2.yr."
+
+# Clean data, extract date components, and calculate monthly MEDIAN DMAR
+df_heatmap_data <- df_dmar %>%
+  
+  # Remove rows where DMAR is NA
+  filter(!is.na(!!sym(dmar_col_name))) %>%
+  
+  # Extract the collection date from Sample.ID (assuming format TnnYYMMDD)
+  mutate(
+    Date_String = sub("T[0-9]{2}", "", Sample.ID),
+    # Prepend '20' to get a four-digit year (e.g., 230408 -> 20230408)
+    Collection_Date = ymd(paste0("20", Date_String))
+  ) %>%
+  
+  # Create a 'Start Date' for the collection period
+  mutate(
+    Start_Date = Collection_Date - days(Sampling.interval..days.),
+    # Use the Start_Date to define the month for aggregation
+    Sampling_Month_Year = floor_date(Start_Date, "month")
+  ) %>%
+  
+  # Select only essential columns and rename DMAR column
+  select(
+    Dust.Trap, 
+    DMAR = !!sym(dmar_col_name), 
+    Sampling_Month_Year
+  ) %>%
+  
+  # *** CRITICAL CHANGE: Aggregate using MEDIAN() instead of mean() ***
+  group_by(Dust.Trap, Sampling_Month_Year) %>%
+  summarise(
+    Median_DMAR_Monthly = median(DMAR, na.rm = TRUE),
+    .groups = 'drop'
+  )
+
+# --- 3. Final Data Formatting for Plotting ---
+
+# Define the date range for filtering (Jan 23 to Aug 25 based on previous request)
+start_date_limit <- ymd('2023-01-01')
+end_date_limit <- ymd('2025-08-01')
+
+df_heatmap_final <- df_heatmap_data %>%
+  
+  # Filter the data to the desired X-axis range
+  filter(Sampling_Month_Year >= start_date_limit & Sampling_Month_Year <= end_date_limit) %>%
+  
+  # Create ordered factors for the axes
+  mutate(
+    # Format the date for the X-axis label (e.g., "Jan 23")
+    Month_Year_Label = format(Sampling_Month_Year, "%b %y"),
+    
+    # *** Y-axis Order: T01 at bottom, T13 at top (Inverted from original request) ***
+    Dust.Trap = factor(Dust.Trap, 
+                       levels = unique(sort(Dust.Trap)))
+  ) %>%
+  
+  # Order the X-axis labels chronologically
+  arrange(Sampling_Month_Year) %>%
+  mutate(Month_Year_Label = factor(Month_Year_Label, 
+                                   levels = unique(Month_Year_Label)))
+
+# --- 4. Generate Heatmap ---
+
+medianHeatmap_DMAR <- ggplot(df_heatmap_final, aes(x = Month_Year_Label, y = Dust.Trap, fill = Median_DMAR_Monthly)) +
+  
+  # 1. Add the tiles (the heatmap cells)
+  geom_tile(color = "white", linewidth = 0.5) +
+  
+  # 2. Add value labels to the tiles (DMAR value) - Rounded to 0 decimal places
+  # *** NOTE: Using the Median_DMAR_Monthly column ***
+  geom_text(aes(label = round(Median_DMAR_Monthly, 0)), 
+            color = "white", 
+            size = 3) +
+  
+  # 3. Define the color scale (FIXED: using scales::squish)
+  scale_fill_viridis_c(
+    # *** CRITICAL CHANGE: Updated Name to Median ***
+    name = expression(paste("Median Annualized DMAR (g/", m^2, "/yr)")),
+    option = "plasma", 
+    direction = 1,     
+    limits = c(0, max(df_heatmap_final$Median_DMAR_Monthly) * 1.05),
+    oob = scales::squish 
+  ) +
+  
+  # 4. Customize plot labels and theme
+  labs(
+    # *** CRITICAL CHANGE: Updated Title ***
+    title = "Monthly Dust Collection by Site: Temporal and Spatial Patterns (Median Annualized Rate)",
+    x = "Sampling Month/Year (Start Date of Interval)",
+    y = "Dust Trap ID"
+  ) +
+  
+  theme_minimal() +
+  theme(
+    plot.title = element_text(hjust = 0.5, face = "bold"),
+    axis.text.x = element_text(angle = 45, hjust = 1, size = 10),
+    axis.text.y = element_text(face = "bold"),
+    panel.grid.major = element_blank(),
+    panel.border = element_rect(color = "black", fill = NA, linewidth = 1)
+  )
+
+# Display the plot
+print(medianHeatmap_DMAR)
+```
+
+# Re-do average DMAR 
+
+```{r}
+# Load necessary libraries
+# If you haven't installed them, run: install.packages(c("tidyverse", "lubridate", "scales"))
+library(tidyverse)
+library(lubridate)
+library(dplyr)
+library(ggplot2)
+library(scales) 
+
+# --- 1. Load Data ---
+# Ensure 'Dust masses clean.csv' is in your R working directory
+df_dmar <- read.csv("Dust masses clean.csv")
+
+# --- 2. Data Cleaning and Preparation ---
+# *** CRITICAL CHANGE: Using Annual Accumulation Rate ***
+dmar_col_name <- "Accumulation.Rate..g.m2.yr."
+
+# Clean data, extract date components, and calculate monthly AVERAGE DMAR
+df_heatmap_data <- df_dmar %>%
+  
+  # Remove rows where DMAR is NA
+  filter(!is.na(!!sym(dmar_col_name))) %>%
+  
+  # Extract the collection date from Sample.ID (assuming format TnnYYMMDD)
+  mutate(
+    Date_String = sub("T[0-9]{2}", "", Sample.ID),
+    # Prepend '20' to get a four-digit year (e.g., 230408 -> 20230408)
+    Collection_Date = ymd(paste0("20", Date_String))
+  ) %>%
+  
+  # Create a 'Start Date' for the collection period
+  mutate(
+    Start_Date = Collection_Date - days(Sampling.interval..days.),
+    # Use the Start_Date to define the month for aggregation
+    Sampling_Month_Year = floor_date(Start_Date, "month")
+  ) %>%
+  
+  # Select only essential columns and rename DMAR column
+  select(
+    Dust.Trap, 
+    DMAR = !!sym(dmar_col_name), 
+    Sampling_Month_Year
+  ) %>%
+  
+  # *** CRITICAL CHANGE: Aggregate using MEAN() ***
+  group_by(Dust.Trap, Sampling_Month_Year) %>%
+  summarise(
+    Avg_DMAR_Monthly = mean(DMAR, na.rm = TRUE),
+    .groups = 'drop'
+  )
+
+# --- 3. Final Data Formatting, Filtering, and Plotting ---
+
+# Define the date range for filtering
+start_date_limit <- ymd('2023-01-01')
+end_date_limit <- ymd('2025-08-01')
+
+df_heatmap_final <- df_heatmap_data %>%
+  
+  # Filter the data to the desired X-axis range (Jan 23 to Aug 25)
+  filter(Sampling_Month_Year >= start_date_limit & Sampling_Month_Year <= end_date_limit) %>%
+  
+  # Create ordered factors for the axes
+  mutate(
+    # Format the date for the X-axis label (e.g., "Jan 23")
+    Month_Year_Label = format(Sampling_Month_Year, "%b %y"),
+    
+    # Set Y-axis order: T01 at bottom, T13 at top
+    Dust.Trap = factor(Dust.Trap, 
+                       levels = unique(sort(Dust.Trap)))
+  ) %>%
+  
+  # Order the X-axis labels chronologically
+  arrange(Sampling_Month_Year) %>%
+  mutate(Month_Year_Label = factor(Month_Year_Label, 
+                                   levels = unique(Month_Year_Label)))
+
+# --- 4. Generate Heatmap ---
+
+meanHeatmap_DMAR <- ggplot(df_heatmap_final, aes(x = Month_Year_Label, y = Dust.Trap, fill = Avg_DMAR_Monthly)) +
+  
+  # 1. Add the tiles (the heatmap cells)
+  geom_tile(color = "white", linewidth = 0.5) +
+  
+  # 2. Add value labels to the tiles (DMAR value) - Rounded to 0 decimal places
+  geom_text(aes(label = round(Avg_DMAR_Monthly, 0)), 
+            color = "white", 
+            size = 3) +
+  
+  # 3. Define the color scale 
+  scale_fill_viridis_c(
+    # *** CRITICAL CHANGE: Updated Name to Average Annualized ***
+    name = expression(paste("Average Annualized DMAR (g/", m^2, "/yr)")),
+    option = "plasma", 
+    direction = 1,     
+    limits = c(0, max(df_heatmap_final$Avg_DMAR_Monthly) * 1.05),
+    oob = scales::squish 
+  ) +
+  
+  # 4. Customize plot labels and theme
+  labs(
+    # *** CRITICAL CHANGE: Updated Title ***
+    title = "Monthly Dust Collection by Site: Temporal and Spatial Patterns (Average Annualized Rate)",
+    x = "Sampling Month/Year (Start Date of Interval)",
+    y = "Dust Trap ID"
+  ) +
+  
+  theme_minimal() +
+  theme(
+    plot.title = element_text(hjust = 0.5, face = "bold"),
+    axis.text.x = element_text(angle = 45, hjust = 1, size = 10),
+    axis.text.y = element_text(face = "bold"),
+    panel.grid.major = element_blank(),
+    panel.border = element_rect(color = "black", fill = NA, linewidth = 1)
+  )
+
+# Display the plot
+print(meanHeatmap_DMAR)
+
+
+
+
+```
+
+# save heatmap figures
+```{r}
+#ggsave("meanHeatmap_DMAR.pdf", plot = meanHeatmap_DMAR, device = "pdf", width = 6, height = 5, units = "in")
+
+
+#ggsave("medianHeatmap_DMAR.pdf", plot = medianHeatmap_DMAR, device = "pdf", width = 6, height = 5, units = "in")
+
+```
+
+
+
+
+
+# Generate Heatmap for DMAR (g/^2/day)
+```{r}
+# Load necessary libraries
+# If you haven't installed them, run: install.packages(c("tidyverse", "lubridate", "scales"))
+library(tidyverse)
+library(lubridate)
+library(dplyr)
+library(ggplot2)
+library(scales) 
+
+# --- 1. Load Data ---
+# Ensure 'Dust masses clean.csv' is in your R working directory
+df_dmar <- read.csv("Dust masses clean.csv")
+
+# --- 2. Data Cleaning and Preparation ---
+# *** CRITICAL CHANGE: Using Daily Accumulation Rate ***
+dmar_col_name <- "Accumulation.Rate..g.m2.day."
+
+# Clean data, extract date components, and calculate monthly average DMAR
+df_heatmap_data <- df_dmar %>%
+  
+  # Remove rows where DMAR is NA
+  filter(!is.na(!!sym(dmar_col_name))) %>%
+  
+  # Extract the collection date from Sample.ID (assuming format TnnYYMMDD)
+  mutate(
+    Date_String = sub("T[0-9]{2}", "", Sample.ID),
+    # The parsing logic here assumes dates are formatted like YYMMDD
+    Collection_Date = ymd(paste0("20", Date_String))
+  ) %>%
+  
+  # Create a 'Start Date' for the collection period by subtracting the interval
+  mutate(
+    Start_Date = Collection_Date - days(Sampling.interval..days.),
+    # Use the Start_Date to define the month for aggregation
+    Sampling_Month_Year = floor_date(Start_Date, "month")
+  ) %>%
+  
+  # Select only essential columns and rename DMAR column
+  select(
+    Dust.Trap, 
+    DMAR = !!sym(dmar_col_name), 
+    Sampling_Month_Year
+  ) %>%
+  
+  # Aggregate (average) DMAR for each Dust Trap and Month/Year combination
+  group_by(Dust.Trap, Sampling_Month_Year) %>%
+  summarise(
+    Avg_DMAR_Monthly = mean(DMAR, na.rm = TRUE),
+    .groups = 'drop'
+  )
+
+# --- 3. Final Data Formatting for Plotting ---
+
+# Create ordered factors for the axes
+df_heatmap_final <- df_heatmap_data %>%
+  
+  # Format the date for the X-axis label (e.g., "Apr 23")
+  mutate(
+    Month_Year_Label = format(Sampling_Month_Year, "%b %y"),
+    
+    # Convert Dust.Trap to a factor and order it (e.g., T13, T12, ..., T01)
+    Dust.Trap = factor(Dust.Trap, 
+                       levels = rev(unique(sort(Dust.Trap))))
+  ) %>%
+  
+  # Order the X-axis labels chronologically
+  arrange(Sampling_Month_Year) %>%
+  mutate(Month_Year_Label = factor(Month_Year_Label, 
+                                   levels = unique(Month_Year_Label)))
+
+# --- 4. Generate Heatmap ---
+
+heatmap_plot <- ggplot(df_heatmap_final, aes(x = Month_Year_Label, y = Dust.Trap, fill = Avg_DMAR_Monthly)) +
+  
+  # 1. Add the tiles (the heatmap cells)
+  geom_tile(color = "white", linewidth = 0.5) +
+  
+  # 2. Add value labels to the tiles (DMAR value) - Rounded to 2 decimal places
+  geom_text(aes(label = round(Avg_DMAR_Monthly, 2)), 
+            color = "white", 
+            size = 3) +
+  
+  # 3. Define the color scale 
+  scale_fill_viridis_c(
+    # *** CRITICAL CHANGE: Updated Label ***
+    name = expression(paste("DMAR (g/", m^2, "/day)")), 
+    option = "plasma", 
+    direction = 1,     
+    limits = c(0, max(df_heatmap_final$Avg_DMAR_Monthly) * 1.05),
+    oob = scales::squish 
+  ) +
+  
+  # 4. Customize plot labels and theme
+  labs(
+    title = "Monthly Dust Collection by Site: Temporal and Spatial Patterns (Daily Rate)",
+    x = "Sampling Month/Year (Start Date of Interval)",
+    y = "Dust Trap ID"
+  ) +
+  
+  theme_minimal() +
+  theme(
+    plot.title = element_text(hjust = 0.5, face = "bold"),
+    axis.text.x = element_text(angle = 45, hjust = 1, size = 10),
+    axis.text.y = element_text(face = "bold"),
+    panel.grid.major = element_blank(),
+    panel.border = element_rect(color = "black", fill = NA, linewidth = 1)
+  )
+
+# Display the plot
+print(heatmap_plot)
+
+# To save the plot:
+# ggsave("dmar_monthly_heatmap_daily_R.png", plot = heatmap_plot, width = 12, height = 7, units = "in")
+```
+
+```{r}
+# Load necessary libraries
+# If you haven't installed them, run: install.packages(c("tidyverse", "lubridate", "scales"))
+library(tidyverse)
+library(lubridate)
+library(dplyr)
+library(ggplot2)
+library(scales) 
+
+# --- 1. Load Data ---
+# Ensure 'Dust masses clean.csv' is in your R working directory
+df_dmar <- read.csv("Dust masses clean.csv")
+
+# --- 2. Data Cleaning and Preparation ---
+dmar_col_name <- "Accumulation.Rate..g.m2.day."
+
+# Clean data, extract date components, and calculate monthly average DMAR
+df_heatmap_data <- df_dmar %>%
+  
+  # Remove rows where DMAR is NA
+  filter(!is.na(!!sym(dmar_col_name))) %>%
+  
+  # Extract the collection date from Sample.ID (assuming format TnnYYMMDD)
+  mutate(
+    Date_String = sub("T[0-9]{2}", "", Sample.ID),
+    # The parsing logic here assumes dates are formatted like YYMMDD
+    Collection_Date = ymd(paste0("20", Date_String))
+  ) %>%
+  
+  # Create a 'Start Date' for the collection period by subtracting the interval
+  mutate(
+    Start_Date = Collection_Date - days(Sampling.interval..days.),
+    # Use the Start_Date to define the month for aggregation
+    Sampling_Month_Year = floor_date(Start_Date, "month")
+  ) %>%
+  
+  # Select only essential columns and rename DMAR column
+  select(
+    Dust.Trap, 
+    DMAR = !!sym(dmar_col_name), 
+    Sampling_Month_Year
+  ) %>%
+  
+  # Aggregate (average) DMAR for each Dust Trap and Month/Year combination
+  group_by(Dust.Trap, Sampling_Month_Year) %>%
+  summarise(
+    Avg_DMAR_Monthly = mean(DMAR, na.rm = TRUE),
+    .groups = 'drop'
+  )
+
+# --- 3. Final Data Formatting for Plotting ---
+
+# Create ordered factors for the axes
+df_heatmap_final <- df_heatmap_data %>%
+  
+  # Format the date for the X-axis label (e.g., "Apr 23")
+  mutate(
+    Month_Year_Label = format(Sampling_Month_Year, "%b %y"),
+    
+    # *** CRITICAL CHANGE: Invert Y-axis Order ***
+    # Now T01 will be at the bottom of the axis, and T13 at the top.
+    Dust.Trap = factor(Dust.Trap, 
+                       levels = unique(sort(Dust.Trap)))
+  ) %>%
+  
+  # Order the X-axis labels chronologically
+  arrange(Sampling_Month_Year) %>%
+  mutate(Month_Year_Label = factor(Month_Year_Label, 
+                                   levels = unique(Month_Year_Label)))
+
+# --- 4. Generate Heatmap ---
+
+heatmap_plot <- ggplot(df_heatmap_final, aes(x = Month_Year_Label, y = Dust.Trap, fill = Avg_DMAR_Monthly)) +
+  
+  # 1. Add the tiles (the heatmap cells)
+  geom_tile(color = "white", linewidth = 0.5) +
+  
+  # 2. Add value labels to the tiles (DMAR value) - Rounded to 2 decimal places
+  geom_text(aes(label = round(Avg_DMAR_Monthly, 2)), 
+            color = "white", 
+            size = 3) +
+  
+  # 3. Define the color scale 
+  scale_fill_viridis_c(
+    name = expression(paste("DMAR (g/", m^2, "/day)")), 
+    option = "plasma", 
+    direction = 1,     
+    limits = c(0, max(df_heatmap_final$Avg_DMAR_Monthly) * 1.05),
+    oob = scales::squish 
+  ) +
+  
+  # 4. Customize plot labels and theme
+  labs(
+    title = "Monthly Dust Collection by Site: Temporal and Spatial Patterns (Daily Rate)",
+    x = "Sampling Month/Year (Start Date of Interval)",
+    y = "Dust Trap ID"
+  ) +
+  
+  theme_minimal() +
+  theme(
+    plot.title = element_text(hjust = 0.5, face = "bold"),
+    axis.text.x = element_text(angle = 45, hjust = 1, size = 10),
+    axis.text.y = element_text(face = "bold"),
+    panel.grid.major = element_blank(),
+    panel.border = element_rect(color = "black", fill = NA, linewidth = 1)
+  )
+
+# Display the plot
+print(heatmap_plot)
+
+# To save the plot:
+# ggsave("dmar_monthly_heatmap_daily_inverted_R.png", plot = heatmap_plot, width = 12, height = 7, units = "in")
+```
+
+```{r}
+# Load necessary libraries
+# If you haven't installed them, run: install.packages(c("tidyverse", "lubridate", "scales"))
+library(tidyverse)
+library(lubridate)
+library(dplyr)
+library(ggplot2)
+library(scales) 
+
+# --- 1. Load Data ---
+# Ensure 'Dust masses clean.csv' is in your R working directory
+df_dmar <- read.csv("Dust masses clean.csv")
+
+# --- 2. Data Cleaning and Preparation ---
+dmar_col_name <- "Accumulation.Rate..g.m2.day."
+
+# Clean data, extract date components, and calculate monthly average DMAR
+df_heatmap_data <- df_dmar %>%
+  
+  # Remove rows where DMAR is NA
+  filter(!is.na(!!sym(dmar_col_name))) %>%
+  
+  # Extract the collection date from Sample.ID (assuming format TnnYYMMDD)
+  mutate(
+    Date_String = sub("T[0-9]{2}", "", Sample.ID),
+    Collection_Date = ymd(paste0("20", Date_String))
+  ) %>%
+  
+  # Create a 'Start Date' for the collection period by subtracting the interval
+  mutate(
+    Start_Date = Collection_Date - days(Sampling.interval..days.),
+    # Use the Start_Date to define the month for aggregation
+    Sampling_Month_Year = floor_date(Start_Date, "month")
+  ) %>%
+  
+  # Select only essential columns and rename DMAR column
+  select(
+    Dust.Trap, 
+    DMAR = !!sym(dmar_col_name), 
+    Sampling_Month_Year
+  ) %>%
+  
+  # Aggregate (average) DMAR for each Dust Trap and Month/Year combination
+  group_by(Dust.Trap, Sampling_Month_Year) %>%
+  summarise(
+    Avg_DMAR_Monthly = mean(DMAR, na.rm = TRUE),
+    .groups = 'drop'
+  )
+
+# --- 3. Final Data Formatting and X-axis Limiting ---
+
+# Define the date range for filtering
+start_date_limit <- ymd('2023-01-01')
+end_date_limit <- ymd('2025-08-10')
+
+df_heatmap_final <- df_heatmap_data %>%
+  
+  # *** CRITICAL CHANGE: Filter the data to the desired X-axis range ***
+  filter(Sampling_Month_Year >= start_date_limit & Sampling_Month_Year <= end_date_limit) %>%
+  
+  # Create ordered factors for the axes
+  mutate(
+    # Format the date for the X-axis label (e.g., "Jan 23")
+    Month_Year_Label = format(Sampling_Month_Year, "%b %y"),
+    
+    # Set Y-axis order (T01 at bottom, T13 at top)
+    Dust.Trap = factor(Dust.Trap, 
+                       levels = unique(sort(Dust.Trap)))
+  ) %>%
+  
+  # Order the X-axis labels chronologically
+  arrange(Sampling_Month_Year) %>%
+  mutate(Month_Year_Label = factor(Month_Year_Label, 
+                                   levels = unique(Month_Year_Label)))
+
+# --- 4. Generate Heatmap ---
+
+heatmap_plot <- ggplot(df_heatmap_final, aes(x = Month_Year_Label, y = Dust.Trap, fill = Avg_DMAR_Monthly)) +
+  
+  # 1. Add the tiles (the heatmap cells)
+  geom_tile(color = "white", linewidth = 0.5) +
+  
+  # 2. Add value labels to the tiles (DMAR value) - Rounded to 2 decimal places
+  geom_text(aes(label = round(Avg_DMAR_Monthly, 2)), 
+            color = "white", 
+            size = 3) +
+  
+  # 3. Define the color scale 
+  scale_fill_viridis_c(
+    name = expression(paste("DMAR (g/", m^2, "/day)")), 
+    option = "plasma", 
+    direction = 1,     
+    limits = c(0, max(df_heatmap_final$Avg_DMAR_Monthly) * 1.05),
+    oob = scales::squish 
+  ) +
+  
+  # 4. Customize plot labels and theme
+  labs(
+    title = "Monthly Dust Collection by Site: Temporal and Spatial Patterns (Daily Rate)",
+    x = "Sampling Month/Year (Start Date of Interval)",
+    y = "Dust Trap ID"
+  ) +
+  
+  theme_minimal() +
+  theme(
+    plot.title = element_text(hjust = 0.5, face = "bold"),
+    axis.text.x = element_text(angle = 45, hjust = 1, size = 10),
+    axis.text.y = element_text(face = "bold"),
+    panel.grid.major = element_blank(),
+    panel.border = element_rect(color = "black", fill = NA, linewidth = 1)
+  )
+
+# Display the plot
+print(heatmap_plot)
+
+# To save the plot:
+# ggsave("dmar_monthly_heatmap_daily_limited_R.png", plot = heatmap_plot, width = 12, height = 7, units = "in")
+```
+
+# Revise the heat map
+
+```{r}
+# Load necessary libraries
+# If you haven't installed them, run: install.packages(c("tidyverse", "lubridate", "scales"))
+library(tidyverse)
+library(lubridate)
+library(dplyr)
+library(ggplot2)
+library(scales)
+
+# --- 1. Load Data ---
+# Ensure 'Dust masses clean.csv' is in your R working directory
+df_dmar <- read.csv("Dust masses clean.csv")
+
+# --- 1.5. Define Latitude/Longitude Lookup Table (New Addition) ---
+# Trap Map Data provided by the user
+df_lat_lon <- tibble::tribble(
+  ~Dust.Trap, ~Location, ~Latitude, ~Longitude, ~Elevation,
+  "T01", "Ponderosa Parkway", 35.20054, -111.630806, 2129,
+  "T02", "Near Cedar Drive", 35.215269, -111.630366, 2156,
+  "T03", "McMillan Mesa", 35.204049, -111.626195, 2152,
+  "T05", "Sedona Heritage Museum", 34.878209, -111.761419, 1335,
+  "T06", "Babbitt Ranches: next to the corral", 35.584455, -111.512547, 1661,
+  "T07", "Lomaki Pueblo open field", 35.584152, -111.501707, 1646,
+  "T08", "O' Neill Crater: northwest flank", 35.25983, -111.465403, 1995,
+  "T09", "Marshall Lake", 35.118315, -111.529594, 2190,
+  "T10", "Ashurst Lake", 35.016173, -111.416919, 2177,
+  "T11", "Arboretum at FLG, meadow", 35.16229, -111.731353, 2167,
+  "T12", "Little Colorado River", 35.723432, -111.320759, 1282,
+  "T13", "Little Colorado River", 35.682017, -111.475207, 1565,
+  "T14", "Soap Creek", 36.750963, -111.715697, 1236 # Note: T14 is the northernmost trap
+)
+
+# --- 2. Data Cleaning and Preparation (No Change) ---
+dmar_col_name <- "Accumulation.Rate..g.m2.day."
+
+# Clean data, extract date components, and calculate monthly average DMAR
+df_heatmap_data <- df_dmar %>%
+  
+  # Remove rows where DMAR is NA
+  filter(!is.na(!!sym(dmar_col_name))) %>%
+  
+  # Extract the collection date from Sample.ID (assuming format TnnYYMMDD)
+  mutate(
+    # Ensure all T-trap IDs are in the map data before proceeding
+    Dust.Trap = sub("([T][0-9]{1,2}).*", "\\1", Sample.ID),
+    Date_String = sub("T[0-9]{1,2}", "", Sample.ID),
+    Collection_Date = ymd(paste0("20", Date_String))
+  ) %>%
+  
+  # Create a 'Start Date' for the collection period by subtracting the interval
+  mutate(
+    Start_Date = Collection_Date - days(Sampling.interval..days.),
+    # Use the Start_Date to define the month for aggregation
+    Sampling_Month_Year = floor_date(Start_Date, "month")
+  ) %>%
+  
+  # Select only essential columns and rename DMAR column
+  select(
+    Dust.Trap,
+    DMAR = !!sym(dmar_col_name),
+    Sampling_Month_Year
+  ) %>%
+  
+  # Aggregate (average) DMAR for each Dust Trap and Month/Year combination
+  group_by(Dust.Trap, Sampling_Month_Year) %>%
+  summarise(
+    Avg_DMAR_Monthly = mean(DMAR, na.rm = TRUE),
+    .groups = 'drop'
+  )
+
+# --- 3. Final Data Formatting and X-axis Limiting (Modified) ---
+
+# Define the date range for filtering
+start_date_limit <- ymd('2023-01-01')
+end_date_limit <- ymd('2025-08-10')
+
+df_heatmap_final <- df_heatmap_data %>%
+  
+  # 🔽 NEW STEP: Filter out traps not in the map data 
+  # And join with Latitude Data 🔽
+  filter(Dust.Trap %in% df_lat_lon$Dust.Trap) %>%
+  left_join(df_lat_lon %>% select(Dust.Trap, Latitude), by = "Dust.Trap") %>%
+  
+  # CRITICAL CHANGE: Filter the data to the desired X-axis range
+  filter(Sampling_Month_Year >= start_date_limit & Sampling_Month_Year <= end_date_limit) %>%
+  
+  # 🔽 MODIFIED STEP: Define the South-to-North Y-axis Order 🔽
+  # 1. Arrange the data by Latitude (ascending = South to North)
+  arrange(Latitude) %>%
+  # 2. Extract the sorted Dust.Trap IDs to use as factor levels
+  mutate(
+    # Create the factor, ensuring the order is maintained.
+    South_to_North_Order = factor(Dust.Trap,
+                                  levels = unique(Dust.Trap))
+  ) %>%
+  
+  # Create ordered factors for the axes
+  mutate(
+    # Format the date for the X-axis label (e.g., "Jan 23")
+    Month_Year_Label = format(Sampling_Month_Year, "%b %y")
+  ) %>%
+  
+  # Order the X-axis labels chronologically
+  arrange(Sampling_Month_Year) %>%
+  mutate(Month_Year_Label = factor(Month_Year_Label,
+                                   levels = unique(Month_Year_Label)))
+
+
+# --- 4. Generate Heatmap (Modified to use the new Y-axis factor) ---
+
+# CRITICAL CHANGE: Use 'South_to_North_Order' for the Y-axis
+heatmap_plot_2 <- ggplot(df_heatmap_final, aes(x = Month_Year_Label, y = South_to_North_Order, fill = Avg_DMAR_Monthly)) +
+  
+  # 1. Add the tiles (the heatmap cells)
+  geom_tile(color = "white", linewidth = 0.5) +
+  
+  # 2. Add value labels to the tiles (DMAR value) - Rounded to 2 decimal places
+  geom_text(aes(label = round(Avg_DMAR_Monthly, 2)),
+            color = "white",
+            size = 3) +
+  
+  # 3. Define the color scale
+  scale_fill_viridis_c(
+    name = expression(paste("DMAR (g/", m^2, "/day)")),
+    option = "plasma",
+    direction = 1,
+    limits = c(0, max(df_heatmap_final$Avg_DMAR_Monthly) * 1.05),
+    oob = scales::squish
+  ) +
+  
+  # 4. Customize plot labels and theme
+  labs(
+    title = "Monthly Dust Collection by Site: South-to-North Traps Over Time",
+    x = "Sampling Month/Year (Start Date of Interval)",
+    y = "Dust Trap ID (South to North by Latitude)" # Updated Y-axis label
+  ) +
+  
+  theme_minimal() +
+  theme(
+    plot.title = element_text(hjust = 0.5, face = "bold"),
+    axis.text.x = element_text(angle = 45, hjust = 1, size = 10),
+    axis.text.y = element_text(face = "bold"),
+    panel.grid.major = element_blank(),
+    panel.border = element_rect(color = "black", fill = NA, linewidth = 1)
+  )
+
+# Display the plot
+print(heatmap_plot_2)
+
+# To save the plot:
+# ggsave("dmar_monthly_heatmap_daily_limited_R_2.png", plot = heatmap_plot_2, width = 12, height = 7, units = "in")
+
+```
+
+# now let's take the log10 of the DMAR (g/m^2/day)
+```{r}
+# Load necessary libraries
+library(tidyverse)
+library(lubridate)
+library(dplyr)
+library(ggplot2)
+library(scales)
+
+# --- 1. Load Data ---
+df_dmar <- read.csv("Dust masses clean.csv")
+
+# --- 1.5. Define Latitude/Longitude Lookup Table ---
+# Trap Map Data provided by the user (T05 is furthest south, T14 is furthest north)
+df_lat_lon <- tibble::tribble(
+  ~Dust.Trap, ~Location, ~Latitude, ~Longitude, ~Elevation,
+  "T01", "Ponderosa Parkway", 35.20054, -111.630806, 2129,
+  "T02", "Near Cedar Drive", 35.215269, -111.630366, 2156,
+  "T03", "McMillan Mesa", 35.204049, -111.626195, 2152,
+  "T05", "Sedona Heritage Museum", 34.878209, -111.761419, 1335,
+  "T06", "Babbitt Ranches: next to the corral", 35.584455, -111.512547, 1661,
+  "T07", "Lomaki Pueblo open field", 35.584152, -111.501707, 1646,
+  "T08", "O' Neill Crater: northwest flank", 35.25983, -111.465403, 1995,
+  "T09", "Marshall Lake", 35.118315, -111.529594, 2190,
+  "T10", "Ashurst Lake", 35.016173, -111.416919, 2177,
+  "T11", "Arboretum at FLG, meadow", 35.16229, -111.731353, 2167,
+  "T12", "Little Colorado River", 35.723432, -111.320759, 1282,
+  "T13", "Little Colorado River", 35.682017, -111.475207, 1565,
+  "T14", "Soap Creek", 36.750963, -111.715697, 1236
+)
+
+# --- 2. Data Cleaning and Preparation (Unchanged) ---
+dmar_col_name <- "Accumulation.Rate..g.m2.day."
+
+df_heatmap_data <- df_dmar %>%
+  filter(!is.na(!!sym(dmar_col_name))) %>%
+  mutate(
+    Dust.Trap = sub("([T][0-9]{1,2}).*", "\\1", Sample.ID),
+    Date_String = sub("T[0-9]{1,2}", "", Sample.ID),
+    Collection_Date = ymd(paste0("20", Date_String))
+  ) %>%
+  mutate(
+    Start_Date = Collection_Date - days(Sampling.interval..days.),
+    Sampling_Month_Year = floor_date(Start_Date, "month")
+  ) %>%
+  select(Dust.Trap, DMAR = !!sym(dmar_col_name), Sampling_Month_Year) %>%
+  group_by(Dust.Trap, Sampling_Month_Year) %>%
+  summarise(
+    Avg_DMAR_Monthly = mean(DMAR, na.rm = TRUE),
+    .groups = 'drop'
+  )
+
+# --- 3. Final Data Formatting and X-axis Limiting (Key Modifications) ---
+
+start_date_limit <- ymd('2023-01-01')
+end_date_limit <- ymd('2025-08-10')
+
+df_heatmap_final <- df_heatmap_data %>%
+  
+  # Join with Latitude Data and filter date range
+  filter(Dust.Trap %in% df_lat_lon$Dust.Trap) %>%
+  left_join(df_lat_lon %>% select(Dust.Trap, Latitude), by = "Dust.Trap") %>%
+  filter(Sampling_Month_Year >= start_date_limit & Sampling_Month_Year <= end_date_limit) %>%
+  
+  # 🔑 NEW STEP: Apply log10 transformation to DMAR
+  mutate(
+    Log_Avg_DMAR_Monthly = log10(Avg_DMAR_Monthly)
+  ) %>%
+  
+  # Define the South-to-North Y-axis Order
+  arrange(Latitude) %>%
+  mutate(
+    South_to_North_Order = factor(Dust.Trap,
+                                  levels = unique(Dust.Trap))
+  ) %>%
+  
+  # Order the X-axis labels chronologically
+  mutate(Month_Year_Label = format(Sampling_Month_Year, "%b %y")) %>%
+  arrange(Sampling_Month_Year) %>%
+  mutate(Month_Year_Label = factor(Month_Year_Label,
+                                   levels = unique(Month_Year_Label)))
+
+
+# --- 4. Generate Heatmap (Modified for log scale) ---
+
+heatmap_plot <- ggplot(df_heatmap_final, aes(x = Month_Year_Label, 
+                                             y = South_to_North_Order, 
+                                             # 🔑 Use Log_Avg_DMAR_Monthly for fill
+                                             fill = Log_Avg_DMAR_Monthly)) +
+  
+  # 1. Add the tiles
+  geom_tile(color = "white", linewidth = 0.5) +
+  
+  # 2. REMOVED: geom_text for DMAR values, as log values are not suitable for labels.
+  
+  # 3. Define the color scale
+  scale_fill_viridis_c(
+    # 🔑 Updated name to reflect log scale
+    name = expression(paste(log[10], "(DMAR g/", m^2, "/day)")), 
+    option = "plasma",
+    direction = 1,
+    # Calculate limits from the log-transformed data
+    limits = c(min(df_heatmap_final$Log_Avg_DMAR_Monthly, na.rm = TRUE), 
+               max(df_heatmap_final$Log_Avg_DMAR_Monthly, na.rm = TRUE) * 1.05),
+    oob = scales::squish
+  ) +
+  
+  # 4. Customize plot labels and theme (Title updated)
+  labs(
+    title = "Monthly Dust Collection by Site: Log10 DMAR (South-to-North Traps)",
+    x = "Sampling Month/Year (Start Date of Interval)",
+    y = "Dust Trap ID (South to North by Latitude)"
+  ) +
+  
+  theme_minimal() +
+  theme(
+    plot.title = element_text(hjust = 0.5, face = "bold"),
+    axis.text.x = element_text(angle = 45, hjust = 1, size = 10),
+    axis.text.y = element_text(face = "bold"),
+    panel.grid.major = element_blank(),
+    panel.border = element_rect(color = "black", fill = NA, linewidth = 1)
+  )
+
+# Display the plot
+print(heatmap_plot)
+# ggsave("dmar_monthly_heatmap_log10_R.png", plot = heatmap_plot, width = 12, height = 7, units = "in")
+```
+
+
+
+# weather and DMAR
+
+```{r}
+# Load necessary libraries
+# If you haven't installed them, run: install.packages(c("tidyverse", "ggplot2", "lubridate", "scales"))
+library(tidyverse)
+library(ggplot2)
+library(dplyr)
+library(lubridate) 
+
+# --- 1. Load Data ---
+# Ensure both CSV files are in your R working directory
+df_dmar <- read.csv("Dust masses clean.csv")
+df_wx <- read.csv("FLG_region_Wx_MonthlyAve.csv")
+
+# --- 2. DMAR Data Preparation: Calculate Monthly Mean DMAR (g/m^2/day) ---
+dmar_daily_col <- "Accumulation.Rate..g.m2.day."
+
+df_monthly_dmar <- df_dmar %>%
+  # Filter out NA DMAR values
+  filter(!is.na(!!sym(dmar_daily_col))) %>%
+  
+  # Calculate the Start Date of the sampling interval for accurate monthly grouping
+  mutate(
+    Date_String = sub("T[0-9]{2}", "", Sample.ID),
+    Collection_Date = ymd(paste0("20", Date_String)),
+    Start_Month_Year = floor_date(Collection_Date - days(Sampling.interval..days.), "month")
+  ) %>%
+  
+  # Calculate the monthly mean DMAR across all traps
+  group_by(Start_Month_Year) %>%
+  summarise(
+    DMAR_Value = mean(!!sym(dmar_daily_col), na.rm = TRUE),
+    .groups = 'drop'
+  ) %>%
+  rename(Date = Start_Month_Year, Monthly_Mean_DMAR = DMAR_Value)
+
+
+# --- 3. Weather Data Preparation ---
+df_wx_selected <- df_wx %>%
+  # Fix date parsing
+  mutate(Date = as_date(Date)) %>%
+  # Select wind columns by position
+  select(
+    Date,
+    Mean_Wind_Speed = 6, # Wind Speed (m/s) - FLG
+    Gust_Speed = 7       # Gust (m/s) - FLG
+  )
+
+
+# --- 4. Merge and Filter Data (2023-2024) ---
+df_merged <- inner_join(df_monthly_dmar, df_wx_selected, by = "Date")
+
+# Filter for the requested 2023-2024 period
+start_date <- ymd('2023-01-01')
+end_date <- ymd('2024-12-31')
+df_final <- df_merged %>%
+  filter(Date >= start_date & Date <= end_date)
+
+
+# --- 5. Generate Dual-Axis Plot ---
+
+# Define the scaling factor for the secondary axis (DMAR)
+# Use a factor that makes the DMAR bars visually comparable to the wind lines (e.g., max wind speed / max DMAR)
+max_wind <- max(df_final$Mean_Wind_Speed, df_final$Gust_Speed, na.rm = TRUE)
+max_dmar <- max(df_final$Monthly_Mean_DMAR, na.rm = TRUE)
+scale_factor <- max_wind / max_dmar
+
+dmar_vs_wind_plot <- ggplot(df_final, aes(x = Date)) +
+  
+  # --- Primary Y-axis: Wind Metrics (Lines) ---
+  # Mean Wind Speed
+  geom_line(aes(y = Mean_Wind_Speed, color = "Mean Wind Speed (m/s)"), linewidth = 1) +
+  geom_point(aes(y = Mean_Wind_Speed, color = "Mean Wind Speed (m/s)"), size = 2) +
+  
+  # Gust Speed
+  geom_line(aes(y = Gust_Speed, color = "Gust Speed (m/s)"), linetype = "dashed", linewidth = 1) +
+  geom_point(aes(y = Gust_Speed, color = "Gust Speed (m/s)"), shape = 3, size = 3) +
+  
+  # --- Secondary Y-axis: DMAR (Bars) ---
+  geom_bar(
+    aes(y = Monthly_Mean_DMAR * scale_factor, fill = "Monthly Mean DMAR"),
+    stat = "identity", alpha = 0.4, width = 15 # Bar width in days
+  ) +
+  
+  # Define the Secondary Axis
+  scale_y_continuous(
+    # Primary axis (left)
+    name = "Wind Speed (m/s)",
+    # Secondary axis (right) - transform the primary axis back to DMAR units
+    sec.axis = sec_axis(~ . / scale_factor, 
+                        name = expression(paste("Monthly Mean DMAR (g/", m^2, "/day)")))
+  ) +
+  
+  # Color and Legend Configuration
+  scale_color_manual(
+    name = "Wind Metric",
+    values = c("Mean Wind Speed (m/s)" = "blue", "Gust Speed (m/s)" = "red")
+  ) +
+  scale_fill_manual(
+    name = "Dust Metric",
+    values = c("Monthly Mean DMAR" = "darkgreen")
+  ) +
+  
+  # Combine legends
+  guides(fill = guide_legend(order = 2), color = guide_legend(order = 1)) +
+  
+  # Labels and Titles
+  labs(
+    title = "DMAR vs. Wind Metrics (2023-2024)",
+    x = "Date"
+  ) +
+  
+  # Theme and Formatting
+  theme_minimal() +
+  theme(
+    plot.title = element_text(hjust = 0.5, face = "bold"),
+    legend.position = "bottom",
+    # Rotate X-axis labels for readability
+    axis.text.x = element_text(angle = 45, hjust = 1)
+  ) +
+  
+  # Ensure dates are formatted nicely
+  scale_x_date(date_breaks = "3 months", date_labels = "%b %Y", 
+               limits = c(start_date, end_date))
+
+
+# Display the plot
+print(dmar_vs_wind_plot)
+
+# To save the plot:
+# ggsave("dmar_vs_wind_2023_2024_R.png", plot = dmar_vs_wind_plot, width = 12, height = 6, units = "in")
+```
+
+#step 2
+
+```{r}
+# Load necessary libraries
+# If you haven't installed them, run: install.packages(c("tidyverse", "ggplot2", "lubridate", "scales"))
+library(tidyverse)
+library(ggplot2)
+library(dplyr)
+library(lubridate) 
+library(scales)
+
+# --- 1. Load Data ---
+# Ensure both CSV files are in your R working directory
+df_dmar <- read.csv("Dust masses clean.csv")
+df_wx <- read.csv("FLG_region_Wx_MonthlyAve.csv")
+
+# --- 2. DMAR Data Preparation: Calculate Monthly Mean DMAR (g/m^2/day) ---
+dmar_daily_col <- "Accumulation.Rate..g.m2.day."
+
+df_monthly_dmar <- df_dmar %>%
+  # Filter out NA DMAR values
+  filter(!is.na(!!sym(dmar_daily_col))) %>%
+  
+  # Calculate the Start Date of the sampling interval
+  mutate(
+    Date_String = sub("T[0-9]{2}", "", Sample.ID),
+    Collection_Date = ymd(paste0("20", Date_String), quiet = TRUE),
+    Start_Date = Collection_Date - days(Sampling.interval..days.),
+    Start_Month_Year = floor_date(Start_Date, "month")
+  ) %>%
+  
+  # *** CRITICAL FIX: Filter out rows where date calculation failed (Start_Month_Year is NA) ***
+  filter(!is.na(Start_Month_Year)) %>%
+  
+  # Calculate the monthly mean DMAR across all traps
+  group_by(Start_Month_Year) %>%
+  summarise(
+    DMAR_Value = mean(!!sym(dmar_daily_col), na.rm = TRUE),
+    .groups = 'drop'
+  ) %>%
+  rename(Date = Start_Month_Year, Monthly_Mean_DMAR = DMAR_Value)
+
+
+# --- 3. Weather Data Preparation ---
+df_wx_selected <- df_wx %>%
+  # Fix date parsing
+  mutate(Date = as_date(Date)) %>%
+  
+  # Select wind columns by position
+  select(
+    Date,
+    Mean_Wind_Speed = 6, # Wind Speed (m/s) - FLG
+    Gust_Speed = 7       # Gust (m/s) - FLG
+  ) %>%
+  # Remove rows where date is NA
+  filter(!is.na(Date))
+
+
+# --- 4. Merge and Filter Data (2023-2024) ---
+df_merged <- inner_join(df_monthly_dmar, df_wx_selected, by = "Date")
+
+# Filter for the requested 2023-2024 period
+start_date <- ymd('2023-01-01')
+end_date <- ymd('2024-12-31')
+df_final <- df_merged %>%
+  filter(Date >= start_date & Date <= end_date)
+
+
+# --- 5. Generate Dual-Axis Plot ---
+
+# Define the scaling factor for the secondary axis (DMAR)
+max_wind <- max(df_final$Mean_Wind_Speed, df_final$Gust_Speed, na.rm = TRUE)
+max_dmar <- max(df_final$Monthly_Mean_DMAR, na.rm = TRUE)
+scale_factor <- max_wind / max_dmar
+
+dmar_vs_wind_plot <- ggplot(df_final, aes(x = Date)) +
+  
+  # --- Primary Y-axis: Wind Metrics (Lines) ---
+  # Mean Wind Speed
+  geom_line(aes(y = Mean_Wind_Speed, color = "Mean Wind Speed (m/s)"), linewidth = 1) +
+  geom_point(aes(y = Mean_Wind_Speed, color = "Mean Wind Speed (m/s)"), size = 2) +
+  
+  # Gust Speed
+  geom_line(aes(y = Gust_Speed, color = "Gust Speed (m/s)"), linetype = "dashed", linewidth = 1) +
+  geom_point(aes(y = Gust_Speed, color = "Gust Speed (m/s)"), shape = 3, size = 3) +
+  
+  # --- Secondary Y-axis: DMAR (Bars) ---
+  geom_bar(
+    aes(y = Monthly_Mean_DMAR * scale_factor, fill = "Monthly Mean DMAR"),
+    stat = "identity", alpha = 0.4, width = 15 # Bar width in days
+  ) +
+  
+  # Define the Secondary Axis
+  scale_y_continuous(
+    name = "Wind Speed (m/s)",
+    sec.axis = sec_axis(~ . / scale_factor, 
+                        name = expression(paste("Monthly Mean DMAR (g/", m^2, "/day)")))
+  ) +
+  
+  # Color and Legend Configuration
+  scale_color_manual(
+    name = "Wind Metric",
+    values = c("Mean Wind Speed (m/s)" = "blue", "Gust Speed (m/s)" = "red")
+  ) +
+  scale_fill_manual(
+    name = "Dust Metric",
+    values = c("Monthly Mean DMAR" = "darkgreen")
+  ) +
+  
+  # Combine legends
+  guides(fill = guide_legend(order = 2), color = guide_legend(order = 1)) +
+  
+  # Labels and Titles
+  labs(
+    title = "DMAR vs. Wind Metrics (2023-2024)",
+    x = "Date"
+  ) +
+  
+  # Theme and Formatting
+  theme_minimal() +
+  theme(
+    plot.title = element_text(hjust = 0.5, face = "bold"),
+    legend.position = "bottom",
+    axis.text.x = element_text(angle = 45, hjust = 1)
+  ) +
+  
+  # Ensure dates are formatted nicely
+  scale_x_date(date_breaks = "3 months", date_labels = "%b %Y", 
+               limits = c(start_date, end_date))
+
+
+# Display the plot
+print(dmar_vs_wind_plot)
+```
+
+#Step 3
+```{r}
+# Load necessary libraries
+# If you haven't installed them, run: install.packages(c("tidyverse", "ggplot2", "lubridate", "scales"))
+library(tidyverse)
+library(ggplot2)
+library(dplyr)
+library(lubridate) 
+library(scales)
+
+# --- 1. Load Data ---
+df_dmar <- read.csv("Dust masses clean.csv")
+df_wx <- read.csv("FLG_region_Wx_MonthlyAve.csv")
+
+# --- 2. DMAR Data Preparation: Calculate Monthly Mean DMAR (g/m^2/day) ---
+dmar_daily_col <- "Accumulation.Rate..g.m2.day."
+
+df_monthly_dmar <- df_dmar %>%
+  filter(!is.na(!!sym(dmar_daily_col))) %>%
+  mutate(
+    Date_String = sub("T[0-9]{2}", "", Sample.ID),
+    Collection_Date = ymd(paste0("20", Date_String), quiet = TRUE),
+    Start_Date = Collection_Date - days(Sampling.interval..days.),
+    Start_Month_Year = floor_date(Start_Date, "month")
+  ) %>%
+  filter(!is.na(Start_Month_Year)) %>%
+  group_by(Start_Month_Year) %>%
+  summarise(
+    DMAR_Value = mean(!!sym(dmar_daily_col), na.rm = TRUE),
+    .groups = 'drop'
+  ) %>%
+  rename(Date = Start_Month_Year, Monthly_Mean_DMAR = DMAR_Value)
+
+
+# --- 3. Weather Data Preparation (FIXED DATE PARSING) ---
+df_wx_selected <- df_wx %>%
+  
+  # *** CRITICAL FIX: Explicitly parse Date using YYYY-MM format ***
+  mutate(Date = as_date(Date, format="%Y-%m")) %>%
+  
+  # Select wind columns by position (avoiding name issues)
+  select(
+    Date,
+    Mean_Wind_Speed = 6, # Wind Speed (m/s) - FLG
+    Gust_Speed = 7       # Gust (m/s) - FLG
+  ) %>%
+  filter(!is.na(Date))
+
+
+# --- 4. Merge and Filter Data (2023-2024) ---
+# The explicit date parsing ensures the inner_join works correctly
+df_merged <- inner_join(df_monthly_dmar, df_wx_selected, by = "Date")
+
+# Filter for the requested 2023-2024 period
+start_date <- ymd('2023-01-01')
+end_date <- ymd('2024-12-31')
+df_final <- df_merged %>%
+  filter(Date >= start_date & Date <= end_date)
+
+
+# --- 5. Generate Dual-Axis Plot ---
+
+# Define the scaling factor for the secondary axis (DMAR)
+# This should now work correctly as df_final is populated
+max_wind <- max(df_final$Mean_Wind_Speed, df_final$Gust_Speed, na.rm = TRUE)
+max_dmar <- max(df_final$Monthly_Mean_DMAR, na.rm = TRUE)
+scale_factor <- max_wind / max_dmar
+
+dmar_vs_wind_plot <- ggplot(df_final, aes(x = Date)) +
+  
+  # --- Primary Y-axis: Wind Metrics (Lines) ---
+  # Mean Wind Speed
+  geom_line(aes(y = Mean_Wind_Speed, color = "Mean Wind Speed (m/s)"), linewidth = 1) +
+  geom_point(aes(y = Mean_Wind_Speed, color = "Mean Wind Speed (m/s)"), size = 2) +
+  
+  # Gust Speed
+  geom_line(aes(y = Gust_Speed, color = "Gust Speed (m/s)"), linetype = "dashed", linewidth = 1) +
+  geom_point(aes(y = Gust_Speed, color = "Gust Speed (m/s)"), shape = 3, size = 3) +
+  
+  # --- Secondary Y-axis: DMAR (Bars) ---
+  geom_bar(
+    aes(y = Monthly_Mean_DMAR * scale_factor, fill = "Monthly Mean DMAR"),
+    stat = "identity", alpha = 0.4, width = 15 # Bar width in days
+  ) +
+  
+  # Define the Secondary Axis
+  scale_y_continuous(
+    name = "Wind Speed (m/s)",
+    sec.axis = sec_axis(~ . / scale_factor, 
+                        name = expression(paste("Monthly Mean DMAR (g/", m^2, "/day)")))
+  ) +
+  
+  # Color and Legend Configuration
+  scale_color_manual(
+    name = "Wind Metric",
+    values = c("Mean Wind Speed (m/s)" = "blue", "Gust Speed (m/s)" = "red")
+  ) +
+  scale_fill_manual(
+    name = "Dust Metric",
+    values = c("Monthly Mean DMAR" = "darkgreen")
+  ) +
+  
+  # Combine legends
+  guides(fill = guide_legend(order = 2), color = guide_legend(order = 1)) +
+  
+  # Labels and Titles
+  labs(
+    title = "DMAR vs. Wind Metrics (2023-2024)",
+    x = "Date"
+  ) +
+  
+  # Theme and Formatting
+  theme_minimal() +
+  theme(
+    plot.title = element_text(hjust = 0.5, face = "bold"),
+    legend.position = "bottom",
+    axis.text.x = element_text(angle = 45, hjust = 1)
+  ) +
+  
+  # Ensure dates are formatted nicely
+  scale_x_date(date_breaks = "3 months", date_labels = "%b %Y", 
+               limits = c(start_date, end_date))
+
+
+# Display the plot
+print(dmar_vs_wind_plot)
+```
+
+# Save plot
+```{r}
+# To save the plot:
+#ggsave("dmar_vs_wind_plot.png", plot = dmar_vs_wind_plot, width = 12, height = 7, units = "in")
+```
+
+# DMAR and Precipitation (mm) FLG
+```{r}
+# Load necessary libraries
+# If you haven't installed them, run: install.packages(c("tidyverse", "ggplot2", "lubridate", "scales"))
+library(tidyverse)
+library(ggplot2)
+library(dplyr)
+library(lubridate) 
+library(scales)
+
+# --- 1. Load Data ---
+df_dmar <- read.csv("Dust masses clean.csv")
+df_wx <- read.csv("FLG_region_Wx_MonthlyAve.csv")
+
+# --- 2. DMAR Data Preparation: Calculate Monthly Mean DMAR (g/m^2/day) ---
+dmar_daily_col <- "Accumulation.Rate..g.m2.day."
+
+df_monthly_dmar <- df_dmar %>%
+  filter(!is.na(!!sym(dmar_daily_col))) %>%
+  mutate(
+    Date_String = sub("T[0-9]{2}", "", Sample.ID),
+    Collection_Date = ymd(paste0("20", Date_String), quiet = TRUE),
+    Start_Date = Collection_Date - days(Sampling.interval..days.),
+    Start_Month_Year = floor_date(Start_Date, "month")
+  ) %>%
+  filter(!is.na(Start_Month_Year)) %>%
+  group_by(Start_Month_Year) %>%
+  summarise(
+    DMAR_Value = mean(!!sym(dmar_daily_col), na.rm = TRUE),
+    .groups = 'drop'
+  ) %>%
+  rename(Date = Start_Month_Year, Monthly_Mean_DMAR = DMAR_Value)
+
+
+# --- 3. Weather Data Preparation ---
+df_wx_selected <- df_wx %>%
+  
+  # FIX: Explicitly parse Date using YYYY-MM format
+  mutate(Date = as_date(Date, format="%Y-%m")) %>%
+  
+  # Select precipitation column by its position (4)
+  select(
+    Date,
+    FLG_Precipitation = 4 # Precipitation (mm) - FLG is the 4th column
+  ) %>%
+  # Remove rows where date is NA
+  filter(!is.na(Date))
+
+
+# --- 4. Merge and Filter Data (2023-2024) ---
+df_merged <- inner_join(df_monthly_dmar, df_wx_selected, by = "Date")
+
+# Filter for the requested 2023-2024 period
+start_date <- ymd('2023-01-01')
+end_date <- ymd('2024-12-31')
+df_final <- df_merged %>%
+  filter(Date >= start_date & Date <= end_date)
+
+
+# --- 5. Generate Dual-Axis Plot (FIXED COLORS) ---
+
+# Define the scaling factor for the secondary axis (DMAR)
+max_precip <- max(df_final$FLG_Precipitation, na.rm = TRUE)
+max_dmar <- max(df_final$Monthly_Mean_DMAR, na.rm = TRUE)
+scale_factor <- max_precip / max_dmar
+
+dmar_vs_precip_plot <- ggplot(df_final, aes(x = Date)) +
+  
+  # --- Primary Y-axis: Precipitation (Bars) ---
+  geom_bar(
+    aes(y = FLG_Precipitation, fill = "FLG Precipitation (mm)"),
+    stat = "identity", alpha = 0.6, width = 15 
+  ) +
+  
+  # --- Secondary Y-axis: DMAR (Line) ---
+  geom_line(
+    aes(y = Monthly_Mean_DMAR * scale_factor, color = "Monthly Mean DMAR"),
+    linewidth = 1.2, linetype = "solid"
+  ) +
+  geom_point(
+    aes(y = Monthly_Mean_DMAR * scale_factor, color = "Monthly Mean DMAR"), 
+    size = 3, shape = 21, fill = "white"
+  ) +
+  
+  # Define the Secondary Axis
+  scale_y_continuous(
+    name = "FLG Precipitation (mm)",
+    sec.axis = sec_axis(~ . / scale_factor, 
+                        name = expression(paste("Monthly Mean DMAR (g/", m^2, "/day)"))),
+    limits = c(0, max_precip * 1.1)
+  ) +
+  
+  # Color and Legend Configuration (FIXED COLORS)
+  scale_fill_manual(
+    name = "Precipitation",
+    values = c("FLG Precipitation (mm)" = "skyblue3") # Standard R Color
+  ) +
+  scale_color_manual(
+    name = "Dust Metric",
+    values = c("Monthly Mean DMAR" = "red4") # Standard R Color
+  ) +
+  
+  # Combine legends and set position
+  guides(fill = guide_legend(order = 1), color = guide_legend(order = 2)) +
+  
+  # Labels and Titles
+  labs(
+    title = "DMAR vs. FLG Precipitation (2023-2024)",
+    x = "Date"
+  ) +
+  
+  # Theme and Formatting
+  theme_minimal() +
+  theme(
+    plot.title = element_text(hjust = 0.5, face = "bold"),
+    legend.position = "bottom",
+    axis.text.x = element_text(angle = 45, hjust = 1),
+    # Set axis colors (FIXED COLORS)
+    axis.title.y.left = element_text(color = "skyblue3"),
+    axis.text.y.left = element_text(color = "skyblue3"),
+    axis.title.y.right = element_text(color = "red4"),
+    axis.text.y.right = element_text(color = "red4")
+  ) +
+  
+  # Ensure dates are formatted nicely
+  scale_x_date(date_breaks = "3 months", date_labels = "%b %Y", 
+               limits = c(start_date, end_date))
+
+
+# Display the plot
+print(dmar_vs_precip_plot)
+```
+
+# Save plot - DMAR and Precipitation
+```{r}
+# To save the plot:
+#ggsave("dmar_vs_precip_plot.png", plot = dmar_vs_precip_plot, width = 12, height = 7, units = "in")
+```
+
+# DMAR and Temperature
+```{r}
+# Load necessary libraries
+# If you haven't installed them, run: install.packages(c("tidyverse", "ggplot2", "lubridate", "scales"))
+library(tidyverse)
+library(ggplot2)
+library(dplyr)
+library(lubridate) 
+library(scales)
+
+# --- 1. Load Data ---
+df_dmar <- read.csv("Dust masses clean.csv")
+df_wx <- read.csv("FLG_region_Wx_MonthlyAve.csv")
+
+# --- 2. DMAR Data Preparation: Calculate Monthly Mean DMAR (g/m^2/day) ---
+dmar_daily_col <- "Accumulation.Rate..g.m2.day."
+
+df_monthly_dmar <- df_dmar %>%
+  # Filter out NA DMAR values
+  filter(!is.na(!!sym(dmar_daily_col))) %>%
+  
+  # Calculate the Start Date of the sampling interval
+  mutate(
+    Date_String = sub("T[0-9]{2}", "", Sample.ID),
+    Collection_Date = ymd(paste0("20", Date_String), quiet = TRUE),
+    Start_Date = Collection_Date - days(Sampling.interval..days.),
+    Start_Month_Year = floor_date(Start_Date, "month")
+  ) %>%
+  # Filter out rows where date calculation failed
+  filter(!is.na(Start_Month_Year)) %>%
+  
+  # Calculate the monthly mean DMAR across all traps
+  group_by(Start_Month_Year) %>%
+  summarise(
+    DMAR_Value = mean(!!sym(dmar_daily_col), na.rm = TRUE),
+    .groups = 'drop'
+  ) %>%
+  rename(Date = Start_Month_Year, Monthly_Mean_DMAR = DMAR_Value)
+
+
+# --- 3. Weather Data Preparation ---
+df_wx_selected <- df_wx %>%
+  
+  # FIX: Explicitly parse Date using YYYY-MM format
+  mutate(Date = as_date(Date, format="%Y-%m")) %>%
+  
+  # Select temperature columns by their position (2 and 4)
+  select(
+    Date,
+    # Column 2: Mean Temperature (oC) - Wupatki
+    Wupatki_Temp = 2, 
+    # Column 4: Mean Temperature (oC) - FLG
+    FLG_Temp = 4      
+  ) %>%
+  # Remove rows where date is NA
+  filter(!is.na(Date))
+
+
+# --- 4. Merge and Filter Data (2023-2024) ---
+df_merged <- inner_join(df_monthly_dmar, df_wx_selected, by = "Date")
+
+# Filter for the requested 2023-2024 period
+start_date <- ymd('2023-01-01')
+end_date <- ymd('2024-12-31')
+df_final <- df_merged %>%
+  filter(Date >= start_date & Date <= end_date)
+
+
+# --- 5. Generate Dual-Axis Plot ---
+
+# Define the scaling factor for the secondary axis (DMAR)
+# Use a factor that visually aligns the DMAR bars with the temperature lines
+max_temp <- max(df_final$Wupatki_Temp, na.rm = TRUE)
+max_dmar <- max(df_final$Monthly_Mean_DMAR, na.rm = TRUE)
+scale_factor <- max_temp / max_dmar
+
+dmar_vs_temp_plot <- ggplot(df_final, aes(x = Date)) +
+  
+  # --- Primary Y-axis: Temperature (Lines) ---
+  # FLG Temperature
+  geom_line(aes(y = FLG_Temp, color = "FLG Temp"), linewidth = 1) +
+  geom_point(aes(y = FLG_Temp, color = "FLG Temp"), size = 2) +
+  
+  # Wupatki Temperature
+  #geom_line(aes(y = Wupatki_Temp, color = "Wupatki Temp"), linetype = "dashed", linewidth = 1) +
+  #geom_point(aes(y = Wupatki_Temp, color = "Wupatki Temp"), shape = 3, size = 3) +
+  
+  # --- Secondary Y-axis: DMAR (Bars) ---
+  geom_bar(
+    aes(y = Monthly_Mean_DMAR * scale_factor, fill = "Monthly Mean DMAR"),
+    stat = "identity", alpha = 0.4, width = 15 # Bar width in days
+  ) +
+  
+  # Define the Secondary Axis
+  scale_y_continuous(
+    # Primary axis (left)
+    name = expression("Mean Temperature (\u00b0C)"),
+    # Secondary axis (right) - transform the primary axis back to DMAR units
+    sec.axis = sec_axis(~ . / scale_factor, 
+                        name = expression(paste("Monthly Mean DMAR (g/", m^2, "/day)"))),
+    limits = c(0, max_temp * 1.1)
+  ) +
+  
+  # Color and Legend Configuration (Using standard R colors)
+  scale_color_manual(
+    name = "Temperature Metric",
+    values = c("FLG Temp" = "blue") # removed "Wupatki Temp" = "orange"
+  ) +
+  scale_fill_manual(
+    name = "Dust Metric",
+    values = c("Monthly Mean DMAR" = "red4")
+  ) +
+  
+  # Combine legends and set position
+  guides(fill = guide_legend(order = 2), color = guide_legend(order = 1)) +
+  
+  # Labels and Titles
+  labs(
+    title = "DMAR vs. Mean Monthly Temperature (2023-2024)",
+    x = "Date"
+  ) +
+  
+  # Theme and Formatting
+  theme_minimal() +
+  theme(
+    plot.title = element_text(hjust = 0.5, face = "bold"),
+    legend.position = "bottom",
+    axis.text.x = element_text(angle = 45, hjust = 1)
+  ) +
+  
+  # Ensure dates are formatted nicely
+  scale_x_date(date_breaks = "3 months", date_labels = "%b %Y", 
+               limits = c(start_date, end_date))
+
+
+# Display the plot
+print(dmar_vs_temp_plot)
+```
+
+# Save plot DMAR and temperature at FLG
+```{r}
+
+# To save the plot:
+#ggsave("dmar_vs_temp_plot.png", plot = dmar_vs_temp_plot, width = 12, height = 7, units = "in")
+```
+
+# DMAR and Temperature
+```{r}
+# Load necessary libraries
+# If you haven't installed them, run: install.packages(c("tidyverse", "ggplot2", "lubridate", "scales"))
+library(tidyverse)
+library(ggplot2)
+library(dplyr)
+library(lubridate) 
+library(scales)
+
+# --- 1. Load Data ---
+# Ensure both CSV files are in your R working directory
+df_dmar <- read.csv("Dust masses clean.csv")
+df_wx <- read.csv("FLG_region_Wx_MonthlyAve.csv")
+
+# --- 2. DMAR Data Preparation: Calculate Monthly Mean DMAR (g/m^2/day) ---
+dmar_daily_col <- "Accumulation.Rate..g.m2.day."
+
+df_monthly_dmar <- df_dmar %>%
+  # Filter out NA DMAR values
+  filter(!is.na(!!sym(dmar_daily_col))) %>%
+  
+  # Calculate the Start Date of the sampling interval
+  mutate(
+    Date_String = sub("T[0-9]{2}", "", Sample.ID),
+    Collection_Date = ymd(paste0("20", Date_String), quiet = TRUE),
+    Start_Date = Collection_Date - days(Sampling.interval..days.),
+    Start_Month_Year = floor_date(Start_Date, "month")
+  ) %>%
+  # Filter out rows where date calculation failed
+  filter(!is.na(Start_Month_Year)) %>%
+  
+  # Calculate the monthly mean DMAR across all traps
+  group_by(Start_Month_Year) %>%
+  summarise(
+    DMAR_Value = mean(!!sym(dmar_daily_col), na.rm = TRUE),
+    .groups = 'drop'
+  ) %>%
+  rename(Date = Start_Month_Year, Monthly_Mean_DMAR = DMAR_Value)
+
+
+# --- 3. Weather Data Preparation ---
+df_wx_selected <- df_wx %>%
+  
+  # FIX: Explicitly parse Date using YYYY-MM format
+  mutate(Date = as_date(Date, format="%Y-%m")) %>%
+  
+  # Select temperature columns by their position (2 and 4)
+  select(
+    Date,
+    # Column 2: Mean Temperature (oC) - Wupatki
+    Wupatki_Temp = 2, 
+    # Column 4: Mean Temperature (oC) - FLG
+    FLG_Temp = 4      
+  ) %>%
+  # Remove rows where date is NA
+  filter(!is.na(Date))
+
+
+# --- 4. Merge and Filter Data (2023-2024) ---
+df_merged <- inner_join(df_monthly_dmar, df_wx_selected, by = "Date")
+
+# Filter for the requested 2023-2024 period
+start_date <- ymd('2023-01-01')
+end_date <- ymd('2024-12-31')
+df_final <- df_merged %>%
+  filter(Date >= start_date & Date <= end_date)
+
+
+# --- 5. Generate Dual-Axis Plot (FIXED COLORS) ---
+
+# Define the scaling factor for the secondary axis (DMAR)
+max_temp <- max(df_final$Wupatki_Temp, na.rm = TRUE)
+max_dmar <- max(df_final$Monthly_Mean_DMAR, na.rm = TRUE)
+scale_factor <- max_temp / max_dmar
+
+dmar_vs_temp_plot <- ggplot(df_final, aes(x = Date)) +
+  
+  # --- Primary Y-axis: Temperature (Lines) ---
+  # FLG Temperature
+  geom_line(aes(y = FLG_Temp, color = "FLG Temp"), linewidth = 1) +
+  geom_point(aes(y = FLG_Temp, color = "FLG Temp"), size = 2) +
+  
+  # Wupatki Temperature
+  geom_line(aes(y = Wupatki_Temp, color = "Wupatki Temp"), linetype = "dashed", linewidth = 1) +
+  geom_point(aes(y = Wupatki_Temp, color = "Wupatki Temp"), shape = 3, size = 3) +
+  
+  # --- Secondary Y-axis: DMAR (Bars) ---
+  geom_bar(
+    aes(y = Monthly_Mean_DMAR * scale_factor, fill = "Monthly Mean DMAR"),
+    stat = "identity", alpha = 0.4, width = 15 # Bar width in days
+  ) +
+  
+  # Define the Secondary Axis
+  scale_y_continuous(
+    # Primary axis (left)
+    name = expression("Mean Temperature (\u00b0C)"),
+    # Secondary axis (right) - transform the primary axis back to DMAR units
+    sec.axis = sec_axis(~ . / scale_factor, 
+                        name = expression(paste("Monthly Mean DMAR (g/", m^2, "/day)"))),
+    limits = c(0, max_temp * 1.1)
+  ) +
+  
+  # Color and Legend Configuration (Using standard R colors)
+  scale_color_manual(
+    name = "Temperature Metric",
+    values = c("FLG Temp" = "blue", "Wupatki Temp" = "orange")
+  ) +
+  scale_fill_manual(
+    name = "Dust Metric",
+    values = c("Monthly Mean DMAR" = "red4")
+  ) +
+  
+  # Combine legends and set position
+  guides(fill = guide_legend(order = 2), color = guide_legend(order = 1)) +
+  
+  # Labels and Titles
+  labs(
+    title = "DMAR vs. Mean Monthly Temperature (2023-2024)",
+    x = "Date"
+  ) +
+  
+  # Theme and Formatting
+  theme_minimal() +
+  theme(
+    plot.title = element_text(hjust = 0.5, face = "bold"),
+    legend.position = "bottom",
+    axis.text.x = element_text(angle = 45, hjust = 1)
+  ) +
+  
+  # Ensure dates are formatted nicely
+  scale_x_date(date_breaks = "3 months", date_labels = "%b %Y", 
+               limits = c(start_date, end_date))
+
+
+# Display the plot
+print(dmar_vs_temp_plot)
+```
+
+# Air Quality Egg - Braudy
+```{r}
+# Load necessary libraries
+# If you haven't installed them, run: install.packages(c("tidyverse", "lubridate", "scales"))
+library(tidyverse)
+library(lubridate)
+library(dplyr)
+library(ggplot2)
+library(scales) 
+
+# --- 1. Load Data and Initial Cleaning ---
+df_aq_raw <- read.csv("daily_averages_2023-2025_AQEgg.csv")
+
+# Use column indexing for renaming to avoid R's automatic name cleaning issues.
+# Columns from Python inspection (1-based index):
+# 1: Date
+# 2: temperaturedegC
+# 3: humidity
+# 4: co2ppm
+# 9: pm2.5_cf1_a[ug/m^3]
+# 10: pm10.0_cf1_a[ug/m^3]
+
+df_aq_clean <- df_aq_raw %>%
+  # Use select() to rename and choose only the necessary columns by index/name
+  select(
+    Date = 1,
+    Temperature_C = 2,
+    Humidity_pct = 3,
+    CO2_ppm = 4,
+    PM25_ugm3 = 9,
+    PM10_ugm3 = 10
+  ) %>%
+  
+  # Convert 'Date' column from 'MM/DD/YY' format
+  mutate(Date = mdy(Date, quiet = TRUE)) %>%
+  
+  # Ensure PM columns are numeric and filter out NA dates/PM values
+  mutate(
+    across(c(Temperature_C, Humidity_pct, CO2_ppm, PM25_ugm3, PM10_ugm3), as.numeric)
+  ) %>%
+  filter(!is.na(Date) & !is.na(PM10_ugm3))
+
+
+# --- 2. Plot 1: PM Temporal Trends ---
+pm_temporal_trends_R <- ggplot(df_aq_clean, aes(x = Date)) +
+  
+  geom_line(aes(y = PM25_ugm3, color = "PM2.5"), linewidth = 0.8) +
+  geom_line(aes(y = PM10_ugm3, color = "PM10"), linewidth = 0.8) +
+  
+  labs(
+    title = "Daily PM2.5 and PM10 Trends (Air Quality Egg)",
+    x = "Date",
+    y = expression(paste("Particulate Matter Concentration (", mu, "g/", m^3, ")")),
+    color = "Particulate Size"
+  ) +
+  scale_color_manual(values = c("PM2.5" = "red", "PM10" = "purple")) +
+  
+  theme_minimal() +
+  theme(
+    plot.title = element_text(hjust = 0.5, face = "bold"),
+    axis.text.x = element_text(angle = 45, hjust = 1)
+  )
+
+print(pm_temporal_trends_R)
+
+
+# --- 3. Plot 2: PM10 vs. Humidity (Scatter) ---
+pm10_vs_humidity_R <- ggplot(df_aq_clean, aes(x = Humidity_pct, y = PM10_ugm3)) +
+  
+  geom_point(color = "darkblue", alpha = 0.6) +
+  
+  scale_y_continuous(
+    trans = 'log10', 
+    name = expression(paste("PM10 Concentration (", mu, "g/", m^3, ") (Log Scale)"))
+  ) +
+  
+  labs(
+    title = "Daily PM10 vs. Humidity (Air Quality Egg)",
+    x = "Humidity (%)"
+  ) +
+  theme_minimal() +
+  theme(plot.title = element_text(hjust = 0.5, face = "bold"))
+
+print(pm10_vs_humidity_R)
+
+
+# --- 4. Plot 3: PM10 vs. Temperature (Scatter) ---
+pm10_vs_temperature_R <- ggplot(df_aq_clean, aes(x = Temperature_C, y = PM10_ugm3)) +
+  
+  geom_point(color = "darkgreen", alpha = 0.6) +
+  
+  scale_y_continuous(
+    trans = 'log10', 
+    name = expression(paste("PM10 Concentration (", mu, "g/", m^3, ") (Log Scale)"))
+  ) +
+  
+  labs(
+    title = "Daily PM10 vs. Temperature (Air Quality Egg)",
+    x = expression("Temperature (\u00b0C)")
+  ) +
+  theme_minimal() +
+  theme(plot.title = element_text(hjust = 0.5, face = "bold"))
+
+print(pm10_vs_temperature_R)
+```
+
+# 4 panel Correlation
+```{r}
+# Load necessary libraries
+# If you haven't installed them, run: install.packages(c("tidyverse", "ggplot2", "lubridate", "scales"))
+library(tidyverse)
+library(ggplot2)
+library(dplyr)
+library(lubridate) 
+library(scales) 
+library(patchwork)
+library(cowplot)
+
+# --- 1. Load Data ---
+df_dmar <- read.csv("Dust masses clean.csv")
+df_wx <- read.csv("FLG_region_Wx_MonthlyAve.csv")
+df_aq <- read.csv("daily_averages_2023-2025_AQEgg.csv")
+
+
+# --- 2. Data Cleaning and Aggregation ---
+
+# A. DMAR Data: Monthly Mean DMAR (g/m^2/day)
+dmar_daily_col <- "Accumulation.Rate..g.m2.day."
+df_monthly_dmar <- df_dmar %>%
+  filter(!is.na(!!sym(dmar_daily_col))) %>%
+  mutate(
+    Collection_Date = ymd(paste0("20", sub("T[0-9]{2}", "", Sample.ID)), quiet = TRUE),
+    Start_Date = Collection_Date - days(Sampling.interval..days.),
+    Start_Month_Year = floor_date(Start_Date, "month")
+  ) %>%
+  filter(!is.na(Start_Month_Year)) %>%
+  group_by(Start_Month_Year) %>%
+  summarise(
+    Monthly_Mean_DMAR = mean(!!sym(dmar_daily_col), na.rm = TRUE),
+    .groups = 'drop'
+  ) %>%
+  rename(Date = Start_Month_Year)
+
+# B. AQ Egg Data: Monthly Mean PM2.5 and PM10 (ug/m3)
+df_monthly_aq <- df_aq %>%
+  # Use column indexing for selection and rename
+  select(Date = 1, PM25_ugm3 = 9, PM10_ugm3 = 10) %>%
+  # Convert date (MM/DD/YY) and filter NA PM values
+  mutate(Date = mdy(Date, quiet = TRUE)) %>%
+  mutate(across(c(PM25_ugm3, PM10_ugm3), as.numeric)) %>%
+  filter(!is.na(Date) & !is.na(PM10_ugm3)) %>%
+  
+  # Aggregate to monthly mean
+  mutate(Month_Start = floor_date(Date, "month")) %>%
+  group_by(Month_Start) %>%
+  summarise(
+    Monthly_Mean_PM25 = mean(PM25_ugm3, na.rm = TRUE),
+    Monthly_Mean_PM10 = mean(PM10_ugm3, na.rm = TRUE),
+    .groups = 'drop'
+  ) %>%
+  rename(Date = Month_Start)
+
+# C. WX Data: Monthly Means (FLG)
+df_monthly_wx <- df_wx %>%
+  # Fix date parsing and rename by index
+  mutate(Date = as_date(Date, format="%Y-%m")) %>%
+  select(
+    Date,
+    FLG_Precipitation = 4,   # Precipitation (mm) - FLG
+    FLG_Temperature = 2,     # Mean Temperature (oC) - FLG (using Wupatki index 2 for simplicity as they track closely)
+    Mean_Wind_Speed = 6,     # Wind Speed (m/s) - FLG
+    Gust_Speed = 7           # Gust (m/s) - FLG
+  ) %>%
+  filter(!is.na(Date))
+
+
+# --- 3. Merge Data and Filter (Jan 2023 - Dec 2024) ---
+df_final <- full_join(df_monthly_dmar, df_monthly_wx, by = "Date") %>%
+  full_join(df_monthly_aq, by = "Date") %>%
+  arrange(Date)
+
+start_date <- ymd('2023-01-01')
+end_date <- ymd('2024-12-31')
+df_final <- df_final %>%
+  filter(Date >= start_date & Date <= end_date)
+
+
+# --- 4. Generate Individual Plot Objects ---
+
+date_limits <- c(start_date, end_date)
+
+# --- Plot 1: PM2.5 and PM10 (Line Graph) ---
+plot1 <- ggplot(df_final, aes(x = Date)) +
+  geom_line(aes(y = Monthly_Mean_PM25, color = "PM2.5"), linewidth = 1) +
+  geom_line(aes(y = Monthly_Mean_PM10, color = "PM10"), linetype = "dashed", linewidth = 1) +
+  labs(y = expression(paste("PM (", mu, "g/", m^3, ")"))) +
+  scale_color_manual(name = "", values = c("PM2.5" = "red", "PM10" = "purple")) +
+  scale_x_date(limits = date_limits, date_breaks = "3 months", date_labels = "%b %Y") +
+  theme_minimal() + theme(legend.position = "top", axis.title.x = element_blank())
+
+
+# --- Plot 2: DMAR (Bar Graph) ---
+plot2 <- ggplot(df_final, aes(x = Date, y = Monthly_Mean_DMAR)) +
+  geom_bar(stat = "identity", fill = "darkgreen", alpha = 0.7, width = 20) +
+  labs(y = expression(paste("DMAR (g/", m^2, "/day)"))) +
+  scale_x_date(limits = date_limits) +
+  theme_minimal() + theme(legend.position = "none", axis.title.x = element_blank())
+
+
+# --- Plot 3: Wind Speed and Gusts (Line Graph) ---
+plot3 <- ggplot(df_final, aes(x = Date)) +
+  geom_line(aes(y = Mean_Wind_Speed, color = "Mean Wind Speed"), linewidth = 1) +
+  geom_line(aes(y = Gust_Speed, color = "Gust Speed"), linetype = "dotted", linewidth = 1) +
+  labs(y = "Wind Speed (m/s)") +
+  scale_color_manual(name = "", values = c("Mean Wind Speed" = "blue", "Gust Speed" = "skyblue")) +
+  scale_x_date(limits = date_limits) +
+  theme_minimal() + theme(legend.position = "top", axis.title.x = element_blank())
+
+
+# --- Plot 4: Precipitation and Temperature (Dual-Axis) ---
+scale_factor_temp <- max(df_final$FLG_Precipitation, na.rm=TRUE) / max(df_final$FLG_Temperature, na.rm=TRUE)
+
+plot4 <- ggplot(df_final, aes(x = Date)) +
+  # Precipitation (Bar)
+  geom_bar(aes(y = FLG_Precipitation, fill = "Precipitation (mm)"), stat = "identity", alpha = 0.6, width = 20) +
+  
+  # Temperature (Line - Scaled to Precipitation Axis)
+  geom_line(aes(y = FLG_Temperature * scale_factor_temp, color = "Temperature (°C)"), linewidth = 1) +
+  
+  # Set up the dual Y-axis
+  scale_y_continuous(
+    name = "Precipitation (mm)",
+    sec.axis = sec_axis(~ . / scale_factor_temp, name = expression("Temperature (\u00b0C)"))
+  ) +
+  
+  # Color and Fill Legends
+  scale_fill_manual(name = "", values = c("Precipitation (mm)" = "darkcyan")) +
+  scale_color_manual(name = "", values = c("Temperature (°C)" = "orange")) +
+  
+  scale_x_date(limits = date_limits, date_breaks = "3 months", date_labels = "%b %Y") +
+  
+  labs(x = "Date") +
+  theme_minimal() + theme(legend.position = "top")
+
+# --- Combination Instruction ---
+# To view the 4-panel plot, run the following in your R environment after the code above:
+# install.packages("patchwork")
+# library(patchwork)
+# (plot1 / plot2 / plot3 / plot4) + plot_layout(guides = "collect") + 
+#   plot_annotation(title = "Temporal Correlation of Air Quality, Dust Deposition, and Meteorology")
+
+# Print individual plots for demonstration
+print(plot1)
+print(plot2)
+print(plot3)
+print(plot4)
+```
+```{r}
+# --- Combination Instruction ---
+# To view the 4-panel plot, run the following in your R environment after the code above:
+# install.packages("patchwork")
+library(patchwork)
+AQstack <- (plot1 / plot2 / plot3 / plot4) + plot_layout(guides = "collect") + 
+   plot_annotation(title = "Temporal Correlation of Air Quality, Dust Deposition, and Meteorology")
+
+print(AQstack)
+
+
+# Save plot
+# To save the plot:
+#ggsave("AQstack.png", plot = AQstack, width = 12, height = 7, units = "in")
+
+```
+# Put it all together with Brigade Fire
+```{r}
+# Load necessary libraries
+# If you haven't installed them, run: install.packages(c("tidyverse", "ggplot2", "lubridate", "scales"))
+library(tidyverse)
+library(ggplot2)
+library(dplyr)
+library(lubridate) 
+library(scales) 
+library(patchwork)
+library(cowplot)
+
+# --- 1. Load Data ---
+df_dmar <- read.csv("Dust masses clean.csv")
+df_wx <- read.csv("FLG_region_Wx_MonthlyAve.csv")
+df_aq <- read.csv("daily_averages_2023-2025_AQEgg.csv")
+
+
+# --- 2. Data Cleaning and Aggregation ---
+
+# A. DMAR Data: Monthly Mean DMAR (g/m^2/day)
+dmar_daily_col <- "Accumulation.Rate..g.m2.day."
+df_monthly_dmar <- df_dmar %>%
+  filter(!is.na(!!sym(dmar_daily_col))) %>%
+  mutate(
+    Collection_Date = ymd(paste0("20", sub("T[0-9]{2}", "", Sample.ID)), quiet = TRUE),
+    Start_Date = Collection_Date - days(Sampling.interval..days.),
+    Start_Month_Year = floor_date(Start_Date, "month")
+  ) %>%
+  filter(!is.na(Start_Month_Year)) %>%
+  group_by(Start_Month_Year) %>%
+  summarise(
+    Monthly_Mean_DMAR = mean(!!sym(dmar_daily_col), na.rm = TRUE),
+    .groups = 'drop'
+  ) %>%
+  rename(Date = Start_Month_Year)
+
+# B. AQ Egg Data: Monthly Mean PM2.5 and PM10 (ug/m3)
+df_monthly_aq <- df_aq %>%
+  # Use column indexing for selection and rename
+  select(Date = 1, PM25_ugm3 = 9, PM10_ugm3 = 10) %>%
+  # Convert date (MM/DD/YY) and filter NA PM values
+  mutate(Date = mdy(Date, quiet = TRUE)) %>%
+  mutate(across(c(PM25_ugm3, PM10_ugm3), as.numeric)) %>%
+  filter(!is.na(Date) & !is.na(PM10_ugm3)) %>%
+  
+  # Aggregate to monthly mean
+  mutate(Month_Start = floor_date(Date, "month")) %>%
+  group_by(Month_Start) %>%
+  summarise(
+    Monthly_Mean_PM25 = mean(PM25_ugm3, na.rm = TRUE),
+    Monthly_Mean_PM10 = mean(PM10_ugm3, na.rm = TRUE),
+    .groups = 'drop'
+  ) %>%
+  rename(Date = Month_Start)
+
+# C. WX Data: Monthly Means (FLG)
+df_monthly_wx <- df_wx %>%
+  # Fix date parsing and rename by index
+  mutate(Date = as_date(Date, format="%Y-%m")) %>%
+  select(
+    Date,
+    FLG_Precipitation = 4,   # Precipitation (mm) - FLG
+    FLG_Temperature = 2,     # Mean Temperature (oC) - FLG (using Wupatki index 2 for simplicity as they track closely)
+    Mean_Wind_Speed = 6,     # Wind Speed (m/s) - FLG
+    Gust_Speed = 7           # Gust (m/s) - FLG
+  ) %>%
+  filter(!is.na(Date))
+
+
+# --- 3. Merge Data and Filter (Jan 2023 - Dec 2024) ---
+df_final <- full_join(df_monthly_dmar, df_monthly_wx, by = "Date") %>%
+  full_join(df_monthly_aq, by = "Date") %>%
+  arrange(Date)
+
+start_date <- ymd('2023-01-01')
+end_date <- ymd('2024-12-31')
+df_final <- df_final %>%
+  filter(Date >= start_date & Date <= end_date)
+
+
+# --- 4. Generate Individual Plot Objects ---
+
+date_limits <- c(start_date, end_date)
+
+# --- Plot 1: PM2.5 and PM10 (Line Graph) ---
+plot1 <- ggplot(df_final, aes(x = Date)) +
+  geom_line(aes(y = Monthly_Mean_PM25, color = "PM2.5"), linewidth = 1) +
+  geom_line(aes(y = Monthly_Mean_PM10, color = "PM10"), linetype = "dashed", linewidth = 1) +
+  labs(y = expression(paste("PM (", mu, "g/", m^3, ")"))) +
+  scale_color_manual(name = "", values = c("PM2.5" = "red", "PM10" = "purple")) +
+  scale_x_date(limits = date_limits, date_breaks = "3 months", date_labels = "%b %Y") +
+  theme_minimal() + theme(legend.position = "top", axis.title.x = element_blank())
+
+
+# --- Plot 2: DMAR (Bar Graph) ---
+plot2 <- ggplot(df_final, aes(x = Date, y = Monthly_Mean_DMAR)) +
+  geom_bar(stat = "identity", fill = "darkgreen", alpha = 0.7, width = 20) +
+  labs(y = expression(paste("DMAR (g/", m^2, "/day)"))) +
+  scale_x_date(limits = date_limits) +
+  theme_minimal() + theme(legend.position = "none", axis.title.x = element_blank())
+
+
+# --- Plot 3: Wind Speed and Gusts (Line Graph) ---
+plot3 <- ggplot(df_final, aes(x = Date)) +
+  geom_line(aes(y = Mean_Wind_Speed, color = "Mean Wind Speed"), linewidth = 1) +
+  geom_line(aes(y = Gust_Speed, color = "Gust Speed"), linetype = "dotted", linewidth = 1) +
+  labs(y = "Wind Speed (m/s)") +
+  scale_color_manual(name = "", values = c("Mean Wind Speed" = "blue", "Gust Speed" = "skyblue")) +
+  scale_x_date(limits = date_limits) +
+  theme_minimal() + theme(legend.position = "top", axis.title.x = element_blank())
+
+
+# --- Plot 4: Precipitation and Temperature (Dual-Axis) ---
+scale_factor_temp <- max(df_final$FLG_Precipitation, na.rm=TRUE) / max(df_final$FLG_Temperature, na.rm=TRUE)
+
+plot4 <- ggplot(df_final, aes(x = Date)) +
+  # Precipitation (Bar)
+  geom_bar(aes(y = FLG_Precipitation, fill = "Precipitation (mm)"), stat = "identity", alpha = 0.6, width = 20) +
+  
+  # Temperature (Line - Scaled to Precipitation Axis)
+  geom_line(aes(y = FLG_Temperature * scale_factor_temp, color = "Temperature (°C)"), linewidth = 1) +
+  
+  # Set up the dual Y-axis
+  scale_y_continuous(
+    name = "Precipitation (mm)",
+    sec.axis = sec_axis(~ . / scale_factor_temp, name = expression("Temperature (\u00b0C)"))
+  ) +
+  
+  # Color and Fill Legends
+  scale_fill_manual(name = "", values = c("Precipitation (mm)" = "darkcyan")) +
+  scale_color_manual(name = "", values = c("Temperature (°C)" = "orange")) +
+  
+  scale_x_date(limits = date_limits, date_breaks = "3 months", date_labels = "%b %Y") +
+  
+  labs(x = "Date") +
+  theme_minimal() + theme(legend.position = "top")
+
+# --- Combination Instruction ---
+# To view the 4-panel plot, run the following in your R environment after the code above:
+# install.packages("patchwork")
+# library(patchwork)
+# (plot1 / plot2 / plot3 / plot4) + plot_layout(guides = "collect") + 
+#   plot_annotation(title = "Temporal Correlation of Air Quality, Dust Deposition, and Meteorology")
+
+# Print individual plots for demonstration
+print(plot1)
+print(plot2)
+print(plot3)
+print(plot4)
+
+---------------
+  
+library(patchwork)
+AQstack <- (plot1 / plot2 / plot3 / plot4) + plot_layout(guides = "collect") + 
+   plot_annotation(title = "Temporal Correlation of Air Quality, Dust Deposition, and Meteorology")
+
+print(AQstack)
+
+
+```
+
+
+# Fire icon
+```{r}
+# Load necessary libraries
+# If you haven't installed them, run: install.packages(c("tidyverse", "ggplot2", "lubridate", "scales", "patchwork"))
+library(tidyverse)
+library(ggplot2)
+library(dplyr)
+library(lubridate) 
+library(scales) 
+library(patchwork) 
+
+# --- 1. Load Data ---
+df_dmar <- read.csv("Dust masses clean.csv")
+df_wx <- read.csv("FLG_region_Wx_MonthlyAve.csv")
+df_aq <- read.csv("daily_averages_2023-2025_AQEgg.csv")
+
+# --- 2. Data Cleaning and Aggregation ---
+dmar_daily_col <- "Accumulation.Rate..g.m2.day."
+df_monthly_dmar <- df_dmar %>%
+  filter(!is.na(!!sym(dmar_daily_col))) %>%
+  mutate(
+    Collection_Date = ymd(paste0("20", sub("T[0-9]{2}", "", Sample.ID)), quiet = TRUE),
+    Start_Date = Collection_Date - days(Sampling.interval..days.),
+    Start_Month_Year = floor_date(Start_Date, "month")
+  ) %>%
+  filter(!is.na(Start_Month_Year)) %>%
+  group_by(Start_Month_Year) %>%
+  summarise(Monthly_Mean_DMAR = mean(!!sym(dmar_daily_col), na.rm = TRUE), .groups = 'drop') %>%
+  rename(Date = Start_Month_Year)
+
+# AQ Egg Data
+df_monthly_aq <- df_aq %>%
+  select(Date = 1, PM25_ugm3 = 9, PM10_ugm3 = 10) %>%
+  mutate(Date = mdy(Date, quiet = TRUE)) %>%
+  mutate(across(c(PM25_ugm3, PM10_ugm3), as.numeric)) %>%
+  filter(!is.na(Date) & !is.na(PM10_ugm3)) %>%
+  mutate(Month_Start = floor_date(Date, "month")) %>%
+  group_by(Month_Start) %>%
+  summarise(Monthly_Mean_PM25 = mean(PM25_ugm3, na.rm = TRUE),
+            Monthly_Mean_PM10 = mean(PM10_ugm3, na.rm = TRUE), .groups = 'drop') %>%
+  rename(Date = Month_Start)
+
+# WX Data
+df_monthly_wx <- df_wx %>%
+  mutate(Date = as_date(Date, format="%Y-%m")) %>%
+  select(
+    Date,
+    FLG_Precipitation = 4,   # Precipitation (mm) - FLG
+    FLG_Temperature = 2,     # Mean Temperature (oC) - Wupatki, used as FLG proxy
+    Mean_Wind_Speed = 6,     # Wind Speed (m/s) - FLG
+    Gust_Speed = 7           # Gust (m/s) - FLG
+  ) %>%
+  filter(!is.na(Date))
+
+
+# --- 3. Merge Data and Filter (Jan 2023 - Dec 2024) ---
+df_final <- full_join(df_monthly_dmar, df_monthly_wx, by = "Date") %>%
+  full_join(df_monthly_aq, by = "Date") %>%
+  arrange(Date)
+
+start_date <- ymd('2023-01-01')
+end_date <- ymd('2024-12-31')
+df_final <- df_final %>%
+  filter(Date >= start_date & Date <= end_date)
+
+# Define Fire Period for vertical line marker
+fire_start <- ymd('2024-09-25')
+fire_end <- ymd('2024-10-08')
+
+
+# --- 4. Define Common Layer for Fire Marker ---
+# geom_rect is used to mark the time period across all plots
+fire_marker <- geom_rect(
+    aes(xmin = fire_start, xmax = fire_end, ymin = -Inf, ymax = Inf),
+    fill = "firebrick", alpha = 0.2
+)
+# Define common axis limits and breaks
+x_scale_common <- scale_x_date(
+    limits = c(start_date, end_date),
+    date_breaks = "3 months", 
+    date_labels = "%b %Y"
+)
+theme_common <- theme_minimal() + theme(legend.position = "top", axis.title.x = element_blank())
+
+
+# --- 5. Generate Individual Plot Objects (with Fire Marker) ---
+
+# --- Plot 1: PM2.5 and PM10 (Line Graph) ---
+plot1 <- ggplot(df_final, aes(x = Date)) +
+    fire_marker +
+    geom_line(aes(y = Monthly_Mean_PM25, color = "PM2.5"), linewidth = 1) +
+    geom_line(aes(y = Monthly_Mean_PM10, color = "PM10"), linetype = "dashed", linewidth = 1) +
+    labs(y = expression(paste("PM (", mu, "g/", m^3, ")"))) +
+    scale_color_manual(name = "", values = c("PM2.5" = "red", "PM10" = "purple")) +
+    x_scale_common + theme_common
+
+# --- Plot 2: DMAR (Bar Graph) ---
+plot2 <- ggplot(df_final, aes(x = Date, y = Monthly_Mean_DMAR)) +
+    fire_marker +
+    geom_bar(stat = "identity", fill = "darkgreen", alpha = 0.7, width = 20) +
+    labs(y = expression(paste("DMAR (g/", m^2, "/day)"))) +
+    x_scale_common + theme_common + theme(legend.position = "none")
+
+# --- Plot 3: Wind Speed and Gusts (Line Graph) ---
+plot3 <- ggplot(df_final, aes(x = Date)) +
+    fire_marker +
+    geom_line(aes(y = Mean_Wind_Speed, color = "Mean Wind Speed"), linewidth = 1) +
+    geom_line(aes(y = Gust_Speed, color = "Gust Speed"), linetype = "dotted", linewidth = 1) +
+    labs(y = "Wind Speed (m/s)") +
+    scale_color_manual(name = "", values = c("Mean Wind Speed" = "blue", "Gust Speed" = "skyblue")) +
+    x_scale_common + theme_common
+
+# --- Plot 4: Precipitation and Temperature (Dual-Axis) ---
+scale_factor_temp <- max(df_final$FLG_Precipitation, na.rm=TRUE) / max(df_final$FLG_Temperature, na.rm=TRUE)
+
+plot4 <- ggplot(df_final, aes(x = Date)) +
+    fire_marker +
+    # Precipitation (Bar)
+    geom_bar(aes(y = FLG_Precipitation, fill = "Precipitation (mm)"), stat = "identity", alpha = 0.6, width = 20) +
+    
+    # Temperature (Line - Scaled to Precipitation Axis)
+    geom_line(aes(y = FLG_Temperature * scale_factor_temp, color = "Temperature (°C)"), linewidth = 1) +
+    
+    # Set up the dual Y-axis
+    scale_y_continuous(
+        name = "Precipitation (mm)",
+        sec.axis = sec_axis(~ . / scale_factor_temp, name = expression("Temperature (\u00b0C)"))
+    ) +
+    
+    # Color and Fill Legends
+    scale_fill_manual(name = "", values = c("Precipitation (mm)" = "darkcyan")) +
+    scale_color_manual(name = "", values = c("Temperature (°C)" = "orange")) +
+    
+    labs(x = "Date") +
+    x_scale_common + theme_minimal() + theme(legend.position = "top", axis.text.x = element_text(angle = 45, hjust = 1))
+
+
+# --- 6. Combination Instruction (Final Output) ---
+# Use patchwork to stack and align the plots, applying the title globally.
+AQstack_2 <- (plot1 / plot2 / plot3 / plot4) + 
+    plot_layout(guides = "collect") + 
+    plot_annotation(
+        title = "Temporal Correlation of Air Quality, Dust Deposition, and Meteorology",
+        subtitle = "Brigade Fire Period (Sept 25 - Oct 8, 2024) Highlighted"
+    )
+
+# Print the final combined plot
+print(AQstack_2)
+
+
+# save plot
+# Save plot
+# To save the plot:
+ggsave("AQstack_2.png", plot = AQstack_2, width = 12, height = 7, units = "in")
+
+```
+
+
+```{r}
+# Load necessary libraries
+# If you haven't installed them, run: install.packages(c("tidyverse", "ggplot2", "lubridate", "scales", "patchwork"))
+library(tidyverse)
+library(ggplot2)
+library(dplyr)
+library(lubridate) 
+library(scales) 
+library(patchwork) 
+
+# --- 1. Load Data ---
+df_dmar <- read.csv("Dust masses clean.csv")
+df_wx <- read.csv("FLG_region_Wx_MonthlyAve.csv")
+df_aq <- read.csv("daily_averages_2023-2025_AQEgg.csv")
+
+# --- 2. Data Cleaning and Aggregation (Same as before) ---
+dmar_daily_col <- "Accumulation.Rate..g.m2.day."
+df_monthly_dmar <- df_dmar %>%
+  filter(!is.na(!!sym(dmar_daily_col))) %>%
+  mutate(
+    Collection_Date = ymd(paste0("20", sub("T[0-9]{2}", "", Sample.ID)), quiet = TRUE),
+    Start_Date = Collection_Date - days(Sampling.interval..days.),
+    Start_Month_Year = floor_date(Start_Date, "month")
+  ) %>%
+  filter(!is.na(Start_Month_Year)) %>%
+  group_by(Start_Month_Year) %>%
+  summarise(Monthly_Mean_DMAR = mean(!!sym(dmar_daily_col), na.rm = TRUE), .groups = 'drop') %>%
+  rename(Date = Start_Month_Year)
+
+df_monthly_aq <- df_aq %>%
+  select(Date = 1, PM25_ugm3 = 9, PM10_ugm3 = 10) %>%
+  mutate(Date = mdy(Date, quiet = TRUE)) %>%
+  mutate(across(c(PM25_ugm3, PM10_ugm3), as.numeric)) %>%
+  filter(!is.na(Date) & !is.na(PM10_ugm3)) %>%
+  mutate(Month_Start = floor_date(Date, "month")) %>%
+  group_by(Month_Start) %>%
+  summarise(Monthly_Mean_PM25 = mean(PM25_ugm3, na.rm = TRUE),
+            Monthly_Mean_PM10 = mean(PM10_ugm3, na.rm = TRUE), .groups = 'drop') %>%
+  rename(Date = Month_Start)
+
+df_monthly_wx <- df_wx %>%
+  mutate(Date = as_date(Date, format="%Y-%m")) %>%
+  select(
+    Date,
+    FLG_Precipitation = 4,
+    FLG_Temperature = 2,
+    Mean_Wind_Speed = 6,
+    Gust_Speed = 7
+  ) %>%
+  filter(!is.na(Date))
+
+
+# --- 3. Merge Data and Filter (Jan 2023 - Dec 2024) ---
+df_final <- full_join(df_monthly_dmar, df_monthly_wx, by = "Date") %>%
+  full_join(df_monthly_aq, by = "Date") %>%
+  arrange(Date)
+
+start_date <- ymd('2023-01-01')
+end_date <- ymd('2024-12-31')
+df_final <- df_final %>%
+  filter(Date >= start_date & Date <= end_date)
+
+# Define Fire Period for vertical line marker
+fire_start <- ymd('2024-09-25')
+fire_end <- ymd('2024-10-08')
+
+
+# --- 4. Define Common Plotting Layers ---
+fire_marker <- geom_rect(
+    aes(xmin = fire_start, xmax = fire_end, ymin = -Inf, ymax = Inf),
+    fill = "firebrick", alpha = 0.2
+)
+x_scale_common <- scale_x_date(
+    limits = c(start_date, end_date),
+    date_breaks = "3 months", 
+    date_labels = "%b %Y"
+)
+# Theme to remove all x-axis components except the final plot
+theme_x_removed <- theme_minimal() + theme(
+    legend.position = "top", 
+    axis.title.x = element_blank(),
+    axis.text.x = element_blank(), 
+    axis.ticks.x = element_blank()
+)
+# Theme for the final plot (with x-axis labels)
+theme_x_final <- theme_minimal() + theme(legend.position = "top", axis.title.x = element_blank(), axis.text.x = element_text(angle = 45, hjust = 1, size = 9))
+theme_x_top <- theme_minimal() + theme(legend.position = "top", axis.title.x = element_blank(), axis.text.x = element_text(angle = 45, hjust = 1, size = 9), plot.margin = unit(c(10, 5, 0, 5), "pt"))
+
+
+# --- 5. Generate Individual Plot Objects (with new theme adjustments) ---
+
+# --- Plot 1: PM2.5 and PM10 (TOP PLOT: Has X-Axis labels/ticks) ---
+plot1 <- ggplot(df_final, aes(x = Date)) +
+    fire_marker +
+    geom_line(aes(y = Monthly_Mean_PM25, color = "PM2.5"), linewidth = 1) +
+    geom_line(aes(y = Monthly_Mean_PM10, color = "PM10"), linetype = "dashed", linewidth = 1) +
+    labs(y = expression(paste("PM (", mu, "g/", m^3, ")")), x = "Date") +
+    scale_color_manual(name = "", values = c("PM2.5" = "red", "PM10" = "purple")) +
+    x_scale_common + theme_x_top + labs(title = "Particulate Matter Concentration")
+
+
+# --- Plot 2: DMAR (Bar Graph) - Remove X-Axis Elements ---
+plot2 <- ggplot(df_final, aes(x = Date, y = Monthly_Mean_DMAR)) +
+    fire_marker +
+    geom_bar(stat = "identity", fill = "darkgreen", alpha = 0.7, width = 20) +
+    labs(y = expression(paste("DMAR (g/", m^2, "/day)"))) +
+    x_scale_common + theme_x_removed + theme(legend.position = "none", plot.title = element_text(hjust = 0.5)) + labs(title = "Dust Mass Accumulation Rate")
+
+
+# --- Plot 3: Wind Speed and Gusts (Line Graph) - Remove X-Axis Elements ---
+plot3 <- ggplot(df_final, aes(x = Date)) +
+    fire_marker +
+    geom_line(aes(y = Mean_Wind_Speed, color = "Mean Wind Speed"), linewidth = 1) +
+    geom_line(aes(y = Gust_Speed, color = "Gust Speed"), linetype = "dotted", linewidth = 1) +
+    labs(y = "Wind Speed (m/s)") +
+    scale_color_manual(name = "", values = c("Mean Wind Speed" = "blue", "Gust Speed" = "skyblue")) +
+    x_scale_common + theme_x_removed + labs(title = "Wind Metrics (FLG)")
+
+
+# --- Plot 4: Precipitation and Temperature (Dual-Axis) - BOTTOM PLOT: Keep X-Axis Elements ---
+scale_factor_temp <- max(df_final$FLG_Precipitation, na.rm=TRUE) / max(df_final$FLG_Temperature, na.rm=TRUE)
+
+plot4 <- ggplot(df_final, aes(x = Date)) +
+    fire_marker +
+    geom_bar(aes(y = FLG_Precipitation, fill = "Precipitation (mm)"), stat = "identity", alpha = 0.6, width = 20) +
+    geom_line(aes(y = FLG_Temperature * scale_factor_temp, color = "Temperature (°C)"), linewidth = 1) +
+    
+    scale_y_continuous(
+        name = "Precipitation (mm)",
+        sec.axis = sec_axis(~ . / scale_factor_temp, name = expression("Temperature (\u00b0C)"))
+    ) +
+    
+    scale_fill_manual(name = "", values = c("Precipitation (mm)" = "darkcyan")) +
+    scale_color_manual(name = "", values = c("Temperature (°C)" = "orange")) +
+    
+    labs(x = "Date") +
+    x_scale_common + theme_x_final + labs(title = "Precipitation and Temperature (FLG)")
+
+
+# --- 6. Combination Instruction (Final Output) ---
+
+# Compose the plot without any theme application initially
+AQstack_composed <- (plot1 / plot2 / plot3 / plot4) + 
+    plot_layout(guides = "collect") 
+
+# Apply the final annotation and theme adjustments directly to the composed object
+AQstack_3 <- AQstack_composed + 
+    plot_annotation(
+        title = "Temporal Correlation of Air Quality, Dust Deposition, and Meteorology",
+        subtitle = "Brigade Fire Period (Sept 25 - Oct 8, 2024) Highlighted"
+    ) + 
+    # *** FIX APPLIED: Use standard theme application with '+' ***
+    theme(plot.margin = unit(c(5, 5, 5, 5), "pt"))
+
+# Print the final combined plot
+print(AQstack_3)
+
+
+# save plot
+# Save plot
+# To save the plot:
+ggsave("AQstack_3.png", plot = AQstack_3, width = 12, height = 7, units = "in")
+
+```
+# remove title from plots and place them in legend
+```{r}
+# Load necessary libraries
+# If you haven't installed them, run: install.packages(c("tidyverse", "ggplot2", "lubridate", "scales", "patchwork"))
+library(tidyverse)
+library(ggplot2)
+library(dplyr) 
+library(lubridate) 
+library(scales) 
+library(patchwork) 
+
+# --- 1. Load Data ---
+df_dmar <- read.csv("Dust masses clean.csv")
+df_wx <- read.csv("FLG_region_Wx_MonthlyAve.csv")
+df_aq <- read.csv("daily_averages_2023-2025_AQEgg.csv")
+
+# --- 2. Data Cleaning and Aggregation (Same as before) ---
+dmar_daily_col <- "Accumulation.Rate..g.m2.day."
+df_monthly_dmar <- df_dmar %>%
+  filter(!is.na(!!sym(dmar_daily_col))) %>%
+  mutate(
+    Collection_Date = ymd(paste0("20", sub("T[0-9]{2}", "", Sample.ID)), quiet = TRUE),
+    Start_Date = Collection_Date - days(Sampling.interval..days.),
+    Start_Month_Year = floor_date(Start_Date, "month")
+  ) %>%
+  filter(!is.na(Start_Month_Year)) %>%
+  group_by(Start_Month_Year) %>%
+  summarise(Monthly_Mean_DMAR = mean(!!sym(dmar_daily_col), na.rm = TRUE), .groups = 'drop') %>%
+  rename(Date = Start_Month_Year)
+
+df_monthly_aq <- df_aq %>%
+  select(Date = 1, PM25_ugm3 = 9, PM10_ugm3 = 10) %>%
+  mutate(Date = mdy(Date, quiet = TRUE)) %>%
+  mutate(across(c(PM25_ugm3, PM10_ugm3), as.numeric)) %>%
+  filter(!is.na(Date) & !is.na(PM10_ugm3)) %>%
+  mutate(Month_Start = floor_date(Date, "month")) %>%
+  group_by(Month_Start) %>%
+  summarise(Monthly_Mean_PM25 = mean(PM25_ugm3, na.rm = TRUE),
+            Monthly_Mean_PM10 = mean(PM10_ugm3, na.rm = TRUE), .groups = 'drop') %>%
+  rename(Date = Month_Start)
+
+df_monthly_wx <- df_wx %>%
+  mutate(Date = as_date(Date, format="%Y-%m")) %>%
+  select(
+    Date,
+    FLG_Precipitation = 4,
+    FLG_Temperature = 2, # Using Wupatki Temp as FLG proxy (column 2)
+    Mean_Wind_Speed = 6,
+    Gust_Speed = 7
+  ) %>%
+  filter(!is.na(Date))
+
+
+# --- 3. Merge Data and Filter (Jan 2023 - Dec 2024) ---
+df_final <- full_join(df_monthly_dmar, df_monthly_wx, by = "Date") %>%
+  full_join(df_monthly_aq, by = "Date") %>%
+  arrange(Date)
+
+start_date <- ymd('2023-01-01')
+end_date <- ymd('2024-12-31')
+df_final <- df_final %>%
+  filter(Date >= start_date & Date <= end_date)
+
+# Define Fire Period for vertical line marker
+fire_start <- ymd('2024-09-25')
+fire_end <- ymd('2024-10-08')
+
+
+# --- 4. Define Common Plotting Layers ---
+fire_marker <- geom_rect(
+    aes(xmin = fire_start, xmax = fire_end, ymin = -Inf, ymax = Inf),
+    fill = "firebrick", alpha = 0.2
+)
+x_scale_common <- scale_x_date(
+    limits = c(start_date, end_date),
+    date_breaks = "3 months", 
+    date_labels = "%b %Y"
+)
+# Theme to remove all x-axis components except the final plot
+theme_x_removed <- theme_minimal() + theme(
+    legend.position = "top", 
+    axis.title.x = element_blank(),
+    axis.text.x = element_blank(), 
+    axis.ticks.x = element_blank()
+)
+# Theme for the final plot (with x-axis labels)
+theme_x_final <- theme_minimal() + theme(legend.position = "top", axis.title.x = element_blank(), axis.text.x = element_text(angle = 45, hjust = 1, size = 9))
+theme_x_top <- theme_minimal() + theme(legend.position = "top", axis.title.x = element_blank(), axis.text.x = element_text(angle = 45, hjust = 1, size = 9), plot.margin = unit(c(10, 5, 0, 5), "pt"))
+
+
+# --- 5. Generate Individual Plot Objects (FIXED TITLES) ---
+
+# --- Plot 1: PM2.5 and PM10 (TOP PLOT) ---
+plot1 <- ggplot(df_final, aes(x = Date)) +
+    fire_marker +
+    geom_line(aes(y = Monthly_Mean_PM25, color = "PM2.5"), linewidth = 1) +
+    geom_line(aes(y = Monthly_Mean_PM10, color = "PM10"), linetype = "dashed", linewidth = 1) +
+    labs(y = expression(paste("PM (", mu, "g/", m^3, ")")), title = NULL) + # REMOVE TITLE
+    # LEGEND TITLE IS NEW PLOT TITLE
+    scale_color_manual(name = "Particulate Matter Concentration", values = c("PM2.5" = "red", "PM10" = "purple")) +
+    x_scale_common + theme_x_top
+
+
+# --- Plot 2: DMAR (Bar Graph) - Remove X-Axis Elements ---
+plot2 <- ggplot(df_final, aes(x = Date, y = Monthly_Mean_DMAR)) +
+    fire_marker +
+    geom_bar(aes(fill = "DMAR"), stat = "identity", alpha = 0.7, width = 20) +
+    labs(y = expression(paste("DMAR (g/", m^2, "/day)")), title = NULL) + # REMOVE TITLE
+    scale_fill_manual(name = "Dust Mass Accumulation Rate", values = c("DMAR" = "darkgreen")) + # LEGEND TITLE IS NEW PLOT TITLE
+    x_scale_common + theme_x_removed + theme(legend.position = "top")
+
+
+# --- Plot 3: Wind Speed and Gusts (Line Graph) - Remove X-Axis Elements ---
+plot3 <- ggplot(df_final, aes(x = Date)) +
+    fire_marker +
+    geom_line(aes(y = Mean_Wind_Speed, color = "Mean Wind Speed"), linewidth = 1) +
+    geom_line(aes(y = Gust_Speed, color = "Gust Speed"), linetype = "dotted", linewidth = 1) +
+    labs(y = "Wind Speed (m/s)", title = NULL) + # REMOVE TITLE
+    scale_color_manual(name = "Wind Metrics (FLG)", values = c("Mean Wind Speed" = "blue", "Gust Speed" = "skyblue")) + # LEGEND TITLE IS NEW PLOT TITLE
+    x_scale_common + theme_x_removed
+
+
+# --- Plot 4: Precipitation and Temperature (Dual-Axis) - BOTTOM PLOT: Keep X-Axis Elements ---
+scale_factor_temp <- max(df_final$FLG_Precipitation, na.rm=TRUE) / max(df_final$FLG_Temperature, na.rm=TRUE)
+
+plot4 <- ggplot(df_final, aes(x = Date)) +
+    fire_marker +
+    geom_bar(aes(y = FLG_Precipitation, fill = "Precipitation (mm)"), stat = "identity", alpha = 0.6, width = 20) +
+    geom_line(aes(y = FLG_Temperature * scale_factor_temp, color = "Temperature (°C)"), linewidth = 1) +
+    
+    scale_y_continuous(
+        name = "Precipitation (mm)",
+        sec.axis = sec_axis(~ . / scale_factor_temp, name = expression("Temperature (\u00b0C)"))
+    ) +
+    
+    # Legend Titles are combined in theme_x_final
+    scale_fill_manual(name = "Precipitation (mm)", values = c("Precipitation (mm)" = "darkcyan")) +
+    scale_color_manual(name = "Temperature (°C)", values = c("Temperature (°C)" = "orange")) +
+    
+    labs(x = "Date", title = NULL) + # REMOVE TITLE
+    x_scale_common + theme_x_final + labs(title = "Precipitation and Temperature (FLG)")
+
+
+# --- 6. Combination Instruction (Final Output) ---
+
+AQstack_composed <- (plot1 / plot2 / plot3 / plot4) + 
+    plot_layout(guides = "collect") 
+
+# Apply the final annotation and theme adjustments
+AQstack_4 <- AQstack_composed + 
+    plot_annotation(
+        title = "Temporal Correlation of Air Quality, Dust Deposition, and Meteorology",
+        subtitle = "Brigade Fire Period (Sept 25 - Oct 8, 2024) Highlighted"
+    ) + 
+    theme(plot.margin = unit(c(5, 5, 5, 5), "pt")) # Standard theme application
+
+# Print the final combined plot
+print(AQstack_4)
+
+
+
+# save plot
+# Save plot
+# To save the plot:
+ggsave("AQstack_4.png", plot = AQstack_4, width = 12, height = 7, units = "in")
+
+
+```
+
+```{r}
+# Load necessary libraries
+# If you haven't installed them, run: install.packages(c("tidyverse", "ggplot2", "lubridate", "scales", "patchwork"))
+library(tidyverse)
+library(ggplot2)
+library(dplyr) 
+library(lubridate) 
+library(scales) 
+library(patchwork) 
+
+# --- 1. Load Data ---
+df_dmar <- read.csv("Dust masses clean.csv")
+df_wx <- read.csv("FLG_region_Wx_MonthlyAve.csv")
+df_aq <- read.csv("daily_averages_2023-2025_AQEgg.csv")
+
+# --- 2. Data Cleaning and Aggregation (Same as before) ---
+dmar_daily_col <- "Accumulation.Rate..g.m2.day."
+df_monthly_dmar <- df_dmar %>%
+  filter(!is.na(!!sym(dmar_daily_col))) %>%
+  mutate(
+    Collection_Date = ymd(paste0("20", sub("T[0-9]{2}", "", Sample.ID)), quiet = TRUE),
+    Start_Date = Collection_Date - days(Sampling.interval..days.),
+    Start_Month_Year = floor_date(Start_Date, "month")
+  ) %>%
+  filter(!is.na(Start_Month_Year)) %>%
+  group_by(Start_Month_Year) %>%
+  summarise(Monthly_Mean_DMAR = mean(!!sym(dmar_daily_col), na.rm = TRUE), .groups = 'drop') %>%
+  rename(Date = Start_Month_Year)
+
+df_monthly_aq <- df_aq %>%
+  select(Date = 1, PM25_ugm3 = 9, PM10_ugm3 = 10) %>%
+  mutate(Date = mdy(Date, quiet = TRUE)) %>%
+  mutate(across(c(PM25_ugm3, PM10_ugm3), as.numeric)) %>%
+  filter(!is.na(Date) & !is.na(PM10_ugm3)) %>%
+  mutate(Month_Start = floor_date(Date, "month")) %>%
+  group_by(Month_Start) %>%
+  summarise(Monthly_Mean_PM25 = mean(PM25_ugm3, na.rm = TRUE),
+            Monthly_Mean_PM10 = mean(PM10_ugm3, na.rm = TRUE), .groups = 'drop') %>%
+  rename(Date = Month_Start)
+
+df_monthly_wx <- df_wx %>%
+  mutate(Date = as_date(Date, format="%Y-%m")) %>%
+  select(
+    Date,
+    FLG_Precipitation = 4,
+    FLG_Temperature = 2,
+    Mean_Wind_Speed = 6,
+    Gust_Speed = 7
+  ) %>%
+  filter(!is.na(Date))
+
+
+# --- 3. Merge Data and Filter (Jan 2023 - Dec 2024) ---
+df_final <- full_join(df_monthly_dmar, df_monthly_wx, by = "Date") %>%
+  full_join(df_monthly_aq, by = "Date") %>%
+  arrange(Date)
+
+start_date <- ymd('2023-01-01')
+end_date <- ymd('2024-12-31')
+df_final <- df_final %>%
+  filter(Date >= start_date & Date <= end_date)
+
+# Define Fire Period for vertical line marker
+fire_start <- ymd('2024-09-25')
+fire_end <- ymd('2024-10-08')
+
+
+# --- 4. Define Common Plotting Layers ---
+fire_marker <- geom_rect(
+    aes(xmin = fire_start, xmax = fire_end, ymin = -Inf, ymax = Inf),
+    fill = "firebrick", alpha = 0.05
+)
+x_scale_common <- scale_x_date(
+    limits = c(start_date, end_date),
+    date_breaks = "3 months", 
+    date_labels = "%b %Y"
+)
+# Theme for middle plots (hides labels/ticks)
+theme_x_removed <- theme_minimal() + theme(
+    legend.position = "top", 
+    axis.title.x = element_blank(),
+    axis.text.x = element_blank(), 
+    axis.ticks.x = element_blank()
+)
+# Theme for top plot (shows X-axis title, hides labels/ticks)
+theme_x_top_label <- theme_minimal() + theme(
+    legend.position = "top", 
+    axis.title.x = element_text(size = 10, face = "bold"), # Title visible
+    axis.text.x = element_blank(), # Ticks/Labels hidden
+    axis.ticks.x = element_blank(),
+    plot.margin = unit(c(10, 5, 0, 5), "pt")
+)
+# Theme for the final plot (with x-axis labels)
+theme_x_final <- theme_minimal() + theme(legend.position = "top", axis.title.x = element_blank(), axis.text.x = element_text(angle = 45, hjust = 1, size = 9))
+
+
+# --- 5. Generate Individual Plot Objects (FIXED X-AXES) ---
+
+# --- Plot 1: PM2.5 and PM10 (TOP PLOT: Shows X-axis label at top) ---
+plot1 <- ggplot(df_final, aes(x = Date)) +
+    fire_marker +
+    geom_line(aes(y = Monthly_Mean_PM25, color = "PM2.5"), linewidth = 1) +
+    geom_line(aes(y = Monthly_Mean_PM10, color = "PM10"), linetype = "dashed", linewidth = 1) +
+    labs(y = expression(paste("PM (", mu, "g/", m^3, ")")), x = "Date", title = NULL) +
+    scale_color_manual(name = "Particulate Matter Concentration", values = c("PM2.5" = "red", "PM10" = "purple")) +
+    x_scale_common + theme_x_top_label
+
+
+# --- Plot 2: DMAR (Bar Graph) - Remove X-Axis Elements ---
+plot2 <- ggplot(df_final, aes(x = Date, y = Monthly_Mean_DMAR)) +
+    fire_marker +
+    geom_bar(aes(fill = "DMAR"), stat = "identity", alpha = 0.7, width = 20) +
+    labs(y = expression(paste("DMAR (g/", m^2, "/day)")), title = NULL) +
+    scale_fill_manual(name = "Dust Mass Accumulation Rate", values = c("DMAR" = "darkgreen")) +
+    x_scale_common + theme_x_removed
+
+
+# --- Plot 3: Wind Speed and Gusts (Line Graph) - Remove X-Axis Elements ---
+plot3 <- ggplot(df_final, aes(x = Date)) +
+    fire_marker +
+    geom_line(aes(y = Mean_Wind_Speed, color = "Mean Wind Speed"), linewidth = 1) +
+    geom_line(aes(y = Gust_Speed, color = "Gust Speed"), linetype = "dotted", linewidth = 1) +
+    labs(y = "Wind Speed (m/s)", title = NULL) +
+    scale_color_manual(name = "Wind (FLG)", values = c("Mean Wind Speed" = "blue", "Gust Speed" = "skyblue")) +
+    x_scale_common + theme_x_removed
+
+
+# --- Plot 4: Precipitation and Temperature (Dual-Axis) - BOTTOM PLOT: Keep X-Axis Elements ---
+scale_factor_temp <- max(df_final$FLG_Precipitation, na.rm=TRUE) / max(df_final$FLG_Temperature, na.rm=TRUE)
+
+plot4 <- ggplot(df_final, aes(x = Date)) +
+    fire_marker +
+    geom_bar(aes(y = FLG_Precipitation, fill = "Precipitation (mm)"), stat = "identity", alpha = 0.6, width = 20) +
+    geom_line(aes(y = FLG_Temperature * scale_factor_temp, color = "Temperature (°C)"), linewidth = 1) +
+    
+    scale_y_continuous(
+        name = "Precipitation (mm)",
+        sec.axis = sec_axis(~ . / scale_factor_temp, name = expression("Temperature (\u00b0C)"))
+    ) +
+    
+    scale_fill_manual(name = "Precipitation (mm)", values = c("Precipitation (mm)" = "darkcyan")) +
+    scale_color_manual(name = "Temperature (°C)", values = c("Temperature (°C)" = "orange")) +
+    
+    labs(x = "Date", title = NULL) +
+    x_scale_common + theme_x_final
+
+
+# --- 6. Combination Instruction (Final Output) ---
+
+AQstack_composed <- (plot1 / plot2 / plot3 / plot4) + 
+    plot_layout(guides = "collect") 
+
+# Apply the final annotation and theme adjustments
+AQstack_5 <- AQstack_composed + 
+    plot_annotation(
+        title = "Temporal Correlation of Air Quality, Dust Deposition, and Meteorology",
+        subtitle = "Brigade Fire Period (Sept 25 - Oct 8, 2024) Highlighted"
+    ) + 
+    theme(plot.margin = unit(c(5, 5, 5, 5), "pt"))
+
+# Print the final combined plot
+print(AQstack_5)
+
+
+# save plot
+# Save plot
+# To save the plot:
+#ggsave("AQstack_5.png", plot = AQstack_5, width = 12, height = 7, units = "in")
+
+```
+
+```{r}
+# Load necessary libraries
+# If you haven't installed them, run: install.packages(c("tidyverse", "ggplot2", "lubridate", "scales", "patchwork"))
+library(tidyverse)
+library(ggplot2)
+library(dplyr) 
+library(lubridate) 
+library(scales) 
+library(patchwork) 
+
+# --- 1. Load Data ---
+df_dmar <- read.csv("Dust masses clean.csv")
+df_wx <- read.csv("FLG_region_Wx_MonthlyAve.csv")
+df_aq <- read.csv("daily_averages_2023-2025_AQEgg.csv")
+
+# --- 2. Data Cleaning and Aggregation (Same as before) ---
+dmar_daily_col <- "Accumulation.Rate..g.m2.day."
+df_monthly_dmar <- df_dmar %>%
+  filter(!is.na(!!sym(dmar_daily_col))) %>%
+  mutate(
+    Collection_Date = ymd(paste0("20", sub("T[0-9]{2}", "", Sample.ID)), quiet = TRUE),
+    Start_Date = Collection_Date - days(Sampling.interval..days.),
+    Start_Month_Year = floor_date(Start_Date, "month")
+  ) %>%
+  filter(!is.na(Start_Month_Year)) %>%
+  group_by(Start_Month_Year) %>%
+  summarise(Monthly_Mean_DMAR = mean(!!sym(dmar_daily_col), na.rm = TRUE), .groups = 'drop') %>%
+  rename(Date = Start_Month_Year)
+
+df_monthly_aq <- df_aq %>%
+  select(Date = 1, PM25_ugm3 = 9, PM10_ugm3 = 10) %>%
+  mutate(Date = mdy(Date, quiet = TRUE)) %>%
+  mutate(across(c(PM25_ugm3, PM10_ugm3), as.numeric)) %>%
+  filter(!is.na(Date) & !is.na(PM10_ugm3)) %>%
+  mutate(Month_Start = floor_date(Date, "month")) %>%
+  group_by(Month_Start) %>%
+  summarise(Monthly_Mean_PM25 = mean(PM25_ugm3, na.rm = TRUE),
+            Monthly_Mean_PM10 = mean(PM10_ugm3, na.rm = TRUE), .groups = 'drop') %>%
+  rename(Date = Month_Start)
+
+df_monthly_wx <- df_wx %>%
+  mutate(Date = as_date(Date, format="%Y-%m")) %>%
+  select(
+    Date,
+    FLG_Precipitation = 4,
+    FLG_Temperature = 2,
+    Mean_Wind_Speed = 6,
+    Gust_Speed = 7
+  ) %>%
+  filter(!is.na(Date))
+
+
+# --- 3. Merge Data and Filter (Jan 2023 - Dec 2024) ---
+df_final <- full_join(df_monthly_dmar, df_monthly_wx, by = "Date") %>%
+  full_join(df_monthly_aq, by = "Date") %>%
+  arrange(Date)
+
+start_date <- ymd('2023-01-01')
+end_date <- ymd('2024-12-31')
+df_final <- df_final %>%
+  filter(Date >= start_date & Date <= end_date)
+
+# Define Fire Period for vertical line marker
+fire_start <- ymd('2024-09-25')
+fire_end <- ymd('2024-10-08')
+
+
+# --- 4. Define Common Plotting Layers ---
+fire_marker <- geom_rect(
+    aes(xmin = fire_start, xmax = fire_end, ymin = -Inf, ymax = Inf),
+    fill = "firebrick", alpha = 0.2
+)
+x_scale_common <- scale_x_date(
+    limits = c(start_date, end_date),
+    date_breaks = "3 months", 
+    date_labels = "%b %Y"
+)
+# Theme to remove all x-axis components
+theme_x_removed <- theme_minimal() + theme(
+    legend.position = "top", 
+    axis.title.x = element_blank(),
+    axis.text.x = element_blank(), 
+    axis.ticks.x = element_blank()
+)
+# Theme for top plot (shows X-axis labels/ticks on TOP and hides bottom components)
+theme_x_top_final <- theme_minimal() + theme(
+    legend.position = "top", 
+    axis.title.x = element_blank(), # REMOVE THE AXIS TITLE ("Date")
+    axis.text.x = element_blank(), # Hide bottom axis labels/ticks
+    axis.ticks.x = element_blank(),
+    # Show X-axis on top
+    axis.text.x.top = element_text(angle = 45, hjust = 0, size = 9),
+    axis.ticks.x.top = element_line(),
+    plot.margin = unit(c(10, 5, 0, 5), "pt")
+)
+# Theme for the final plot (with x-axis labels on bottom)
+theme_x_final <- theme_minimal() + theme(legend.position = "top", axis.title.x = element_blank(), axis.text.x = element_text(angle = 45, hjust = 1, size = 9))
+
+
+# --- 5. Generate Individual Plot Objects (FIXED X-AXES) ---
+
+# --- Plot 1: PM2.5 and PM10 (TOP PLOT: X-axis labels/ticks on TOP) ---
+plot1 <- ggplot(df_final, aes(x = Date)) +
+    fire_marker +
+    geom_line(aes(y = Monthly_Mean_PM25, color = "PM2.5"), linewidth = 1) +
+    geom_line(aes(y = Monthly_Mean_PM10, color = "PM10"), linetype = "dashed", linewidth = 1) +
+    labs(y = expression(paste("PM (", mu, "g/", m^3, ")")), title = NULL) +
+    scale_color_manual(name = "Particulate Matter Concentration", values = c("PM2.5" = "red", "PM10" = "purple")) +
+    x_scale_common + 
+    # Use secondary x-axis (top) and primary x-axis (bottom) in the top plot
+    scale_x_date(limits = c(start_date, end_date), date_breaks = "3 months", date_labels = "%b %Y", position = "top") +
+    theme_x_top_final
+
+
+# --- Plot 2: DMAR (Bar Graph) - Remove X-Axis Elements ---
+plot2 <- ggplot(df_final, aes(x = Date, y = Monthly_Mean_DMAR)) +
+    fire_marker +
+    geom_bar(aes(fill = "DMAR"), stat = "identity", alpha = 0.7, width = 20) +
+    labs(y = expression(paste("DMAR (g/", m^2, "/day)")), title = NULL) +
+    scale_fill_manual(name = "Dust Mass Accumulation Rate", values = c("DMAR" = "darkgreen")) +
+    x_scale_common + theme_x_removed
+
+
+# --- Plot 3: Wind Speed and Gusts (Line Graph) - Remove X-Axis Elements ---
+plot3 <- ggplot(df_final, aes(x = Date)) +
+    fire_marker +
+    geom_line(aes(y = Mean_Wind_Speed, color = "Mean Wind Speed"), linewidth = 1) +
+    geom_line(aes(y = Gust_Speed, color = "Gust Speed"), linetype = "dotted", linewidth = 1) +
+    labs(y = "Wind Speed (m/s)", title = NULL) +
+    scale_color_manual(name = "Wind Metrics (FLG)", values = c("Mean Wind Speed" = "blue", "Gust Speed" = "skyblue")) +
+    x_scale_common + theme_x_removed
+
+
+# --- Plot 4: Precipitation and Temperature (Dual-Axis) - BOTTOM PLOT: Keep X-Axis Elements ---
+scale_factor_temp <- max(df_final$FLG_Precipitation, na.rm=TRUE) / max(df_final$FLG_Temperature, na.rm=TRUE)
+
+plot4 <- ggplot(df_final, aes(x = Date)) +
+    fire_marker +
+    geom_bar(aes(y = FLG_Precipitation, fill = "Precipitation (mm)"), stat = "identity", alpha = 0.6, width = 20) +
+    geom_line(aes(y = FLG_Temperature * scale_factor_temp, color = "Temperature (°C)"), linewidth = 1) +
+    
+    scale_y_continuous(
+        name = "Precipitation (mm)",
+        sec.axis = sec_axis(~ . / scale_factor_temp, name = expression("Temperature (\u00b0C)"))
+    ) +
+    
+    scale_fill_manual(name = "Precipitation (mm)", values = c("Precipitation (mm)" = "darkcyan")) +
+    scale_color_manual(name = "Temperature (°C)", values = c("Temperature (°C)" = "orange")) +
+    
+    labs(x = "Date", title = NULL) +
+    x_scale_common + theme_x_final
+
+
+# --- 6. Combination Instruction (Final Output) ---
+
+AQstack_composed <- (plot1 / plot2 / plot3 / plot4) + 
+    plot_layout(guides = "collect") 
+
+# Apply the final annotation and theme adjustments
+AQstack_6 <- AQstack_composed + 
+    plot_annotation(
+        title = "Temporal Correlation of Air Quality, Dust Deposition, and Meteorology",
+        subtitle = "Brigade Fire Period (Sept 25 - Oct 8, 2024) Highlighted"
+    ) + 
+    theme(plot.margin = unit(c(5, 5, 5, 5), "pt"))
+
+# Print the final combined plot
+print(AQstack_6)
+
+# save plot
+# Save plot
+# To save the plot:
+ggsave("AQstack_6.png", plot = AQstack_6, width = 12, height = 7, units = "in")
+
+
+
+```
+
+# save AQstack_6 as eps
+
+```{r}
+# save plot
+# Save plot
+# To save the plot:
+ggsave("AQstack_6.svg", plot = AQstack_6, width = 12, height = 7, units = "in")
+```
+
+
+```{r}
+# Load necessary libraries
+# If you haven't installed them, run: install.packages(c("tidyverse", "ggplot2", "lubridate", "scales", "patchwork"))
+library(tidyverse)
+library(ggplot2)
+library(dplyr) 
+library(lubridate) 
+library(scales) 
+library(patchwork) 
+
+# --- 1. Load Data ---
+df_dmar <- read.csv("Dust masses clean.csv")
+df_wx <- read.csv("FLG_region_Wx_MonthlyAve.csv")
+df_aq <- read.csv("daily_averages_2023-2025_AQEgg.csv")
+
+# --- 2. Data Cleaning and Aggregation (Same as before) ---
+dmar_daily_col <- "Accumulation.Rate..g.m2.day."
+df_monthly_dmar <- df_dmar %>%
+  filter(!is.na(!!sym(dmar_daily_col))) %>%
+  mutate(
+    Collection_Date = ymd(paste0("20", sub("T[0-9]{2}", "", Sample.ID)), quiet = TRUE),
+    Start_Date = Collection_Date - days(Sampling.interval..days.),
+    Start_Month_Year = floor_date(Start_Date, "month")
+  ) %>%
+  filter(!is.na(Start_Month_Year)) %>%
+  group_by(Start_Month_Year) %>%
+  summarise(Monthly_Mean_DMAR = mean(!!sym(dmar_daily_col), na.rm = TRUE), .groups = 'drop') %>%
+  rename(Date = Start_Month_Year)
+
+df_monthly_aq <- df_aq %>%
+  select(Date = 1, PM25_ugm3 = 9, PM10_ugm3 = 10) %>%
+  mutate(Date = mdy(Date, quiet = TRUE)) %>%
+  mutate(across(c(PM25_ugm3, PM10_ugm3), as.numeric)) %>%
+  filter(!is.na(Date) & !is.na(PM10_ugm3)) %>%
+  mutate(Month_Start = floor_date(Date, "month")) %>%
+  group_by(Month_Start) %>%
+  summarise(Monthly_Mean_PM25 = mean(PM25_ugm3, na.rm = TRUE),
+            Monthly_Mean_PM10 = mean(PM10_ugm3, na.rm = TRUE), .groups = 'drop') %>%
+  rename(Date = Month_Start)
+
+df_monthly_wx <- df_wx %>%
+  mutate(Date = as_date(Date, format="%Y-%m")) %>%
+  select(
+    Date,
+    FLG_Precipitation = 4,
+    FLG_Temperature = 2,
+    Mean_Wind_Speed = 6,
+    Gust_Speed = 7
+  ) %>%
+  filter(!is.na(Date))
+
+
+# --- 3. Merge Data and Filter (Jan 2023 - Dec 2024) ---
+df_final <- full_join(df_monthly_dmar, df_monthly_wx, by = "Date") %>%
+  full_join(df_monthly_aq, by = "Date") %>%
+  arrange(Date)
+
+start_date <- ymd('2023-01-01')
+end_date <- ymd('2024-12-31')
+df_final <- df_final %>%
+  filter(Date >= start_date & Date <= end_date)
+
+# Define Fire Period for vertical line marker
+fire_start <- ymd('2024-09-25')
+fire_end <- ymd('2024-10-08')
+
+
+# --- 4. Define Common Plotting Layers ---
+fire_marker <- geom_rect(
+    aes(xmin = fire_start, xmax = fire_end, ymin = -Inf, ymax = Inf),
+    fill = "firebrick", alpha = 0.2
+)
+x_scale_common <- scale_x_date(
+    limits = c(start_date, end_date),
+    date_breaks = "3 months", 
+    date_labels = "%b %Y"
+)
+# Theme for middle plots (hides labels/ticks)
+theme_x_removed <- theme_minimal() + theme(
+    legend.position = "top", 
+    axis.title.x = element_blank(),
+    axis.text.x = element_blank(), 
+    axis.ticks.x = element_blank()
+)
+# Theme for the final plot (with x-axis labels on bottom)
+theme_x_final <- theme_minimal() + theme(legend.position = "top", axis.title.x = element_blank(), axis.text.x = element_text(angle = 45, hjust = 1, size = 9))
+
+
+# --- 5. Generate Individual Plot Objects (FIXED X-AXES) ---
+
+# --- Plot 1: PM2.5 and PM10 (TOP PLOT: X-axis labels/ticks on TOP) ---
+plot1 <- ggplot(df_final, aes(x = Date)) +
+    fire_marker +
+    geom_line(aes(y = Monthly_Mean_PM25, color = "PM2.5"), linewidth = 1) +
+    geom_line(aes(y = Monthly_Mean_PM10, color = "PM10"), linetype = "dashed", linewidth = 1) +
+    labs(y = expression(paste("PM (", mu, "g/", m^3, ")")), title = NULL) +
+    scale_color_manual(name = "Particulate Matter Concentration", values = c("PM2.5" = "red", "PM10" = "purple")) +
+    
+    # *** CRITICAL FIX: Place X-axis labels/ticks on TOP ***
+    x_scale_common + 
+    scale_x_date(limits = c(start_date, end_date), date_breaks = "3 months", date_labels = "%b %Y", position = "top") +
+    theme_x_removed + 
+    theme(
+        # Hide bottom axis components
+        axis.text.x = element_blank(), 
+        axis.ticks.x = element_blank(),
+        # Show top axis components and remove title
+        axis.text.x.top = element_text(angle = 45, hjust = 0, size = 9),
+        axis.ticks.x.top = element_line(),
+        axis.title.x = element_blank(), 
+        plot.margin = unit(c(10, 5, 0, 5), "pt")
+    )
+
+
+# --- Plot 2: DMAR (Bar Graph) - Remove X-Axis Elements ---
+plot2 <- ggplot(df_final, aes(x = Date, y = Monthly_Mean_DMAR)) +
+    fire_marker +
+    geom_bar(aes(fill = "DMAR"), stat = "identity", alpha = 0.7, width = 20) +
+    labs(y = expression(paste("DMAR (g/", m^2, "/day)")), title = NULL) +
+    scale_fill_manual(name = "Dust Mass Accumulation Rate", values = c("DMAR" = "darkgreen")) +
+    x_scale_common + theme_x_removed
+
+
+# --- Plot 3: Wind Speed and Gusts (Line Graph) - Remove X-Axis Elements ---
+plot3 <- ggplot(df_final, aes(x = Date)) +
+    fire_marker +
+    geom_line(aes(y = Mean_Wind_Speed, color = "Mean Wind Speed"), linewidth = 1) +
+    geom_line(aes(y = Gust_Speed, color = "Gust Speed"), linetype = "dotted", linewidth = 1) +
+    labs(y = "Wind Speed (m/s)", title = NULL) +
+    scale_color_manual(name = "Wind Metrics (FLG)", values = c("Mean Wind Speed" = "blue", "Gust Speed" = "skyblue")) +
+    x_scale_common + theme_x_removed
+
+
+# --- Plot 4: Precipitation and Temperature (Dual-Axis) - BOTTOM PLOT: REMOVE X-Axis Elements ---
+scale_factor_temp <- max(df_final$FLG_Temperature, na.rm=TRUE) / max(df_final$FLG_Temperature, na.rm=TRUE)
+
+plot4 <- ggplot(df_final, aes(x = Date)) +
+    fire_marker +
+    geom_bar(aes(y = FLG_Precipitation, fill = "Precipitation (mm)"), stat = "identity", alpha = 0.6, width = 20) +
+    geom_line(aes(y = FLG_Temperature * scale_factor_temp, color = "Temperature (°C)"), linewidth = 1) +
+    
+    scale_y_continuous(
+        name = "Precipitation (mm)",
+        sec.axis = sec_axis(~ . / scale_factor_temp, name = expression("Precipitation (\u00b0C)"))
+    ) +
+    
+    scale_fill_manual(name = "Precipitation (mm)", values = c("Precipitation (mm)" = "darkcyan")) +
+    scale_color_manual(name = "Temperature (°C)", values = c("Temperature (°C)" = "orange")) +
+    
+    labs(x = "Date", title = NULL) +
+    x_scale_common + 
+    # *** CRITICAL FIX: Hide X-axis labels/ticks on the bottom plot ***
+    theme_x_removed 
+
+
+# --- 6. Combination Instruction (Final Output) ---
+
+AQstack_composed <- (plot1 / plot2 / plot3 / plot4) + 
+    # Use 'collect' to pool all legends to the top
+    plot_layout(guides = "collect") 
+
+# Apply the final annotation and theme adjustments
+AQstack_final <- AQstack_composed + 
+    plot_annotation(
+        title = "Temporal Correlation of Air Quality, Dust Deposition, and Meteorology",
+        subtitle = "Brigade Fire Period (Sept 25 - Oct 8, 2024) Highlighted"
+    ) + 
+    theme(plot.margin = unit(c(5, 5, 5, 5), "pt"))
+
+# Print the final combined plot
+print(AQstack_final)
+```
+
+#CO2
+
+```{r}
+# Load necessary libraries
+# If you haven't installed them, run: install.packages(c("tidyverse", "ggplot2", "lubridate"))
+library(tidyverse)
+library(ggplot2)
+library(dplyr)
+library(lubridate) 
+
+# --- 1. Load Data ---
+df_aq <- read.csv("daily_averages_2023-2025_AQEgg.csv")
+
+# --- 2. Data Cleaning and Aggregation ---
+
+# Columns from Python inspection (1-based index):
+# 1: Date
+# 4: co2ppm (CO2 Concentration)
+
+df_monthly_co2 <- df_aq %>%
+  # Use column indexing for selecting and renaming: Date (1) and CO2 (4)
+  select(Date = 1, CO2_ppm = 4) %>%
+  
+  # Convert 'Date' column from 'MM/DD/YY' format
+  mutate(Date = mdy(Date, quiet = TRUE)) %>%
+  
+  # Ensure CO2 column is numeric
+  mutate(CO2_ppm = as.numeric(CO2_ppm)) %>%
+  
+  # Filter out NA dates/CO2 values
+  filter(!is.na(Date) & !is.na(CO2_ppm)) %>%
+  
+  # Aggregate to monthly mean
+  mutate(Month_Start = floor_date(Date, "month")) %>%
+  group_by(Month_Start) %>%
+  summarise(
+    Monthly_Mean_CO2 = mean(CO2_ppm, na.rm = TRUE),
+    .groups = 'drop'
+  ) %>%
+  rename(Date = Month_Start)
+
+# Filter for the requested period (Jan 2023 - Dec 2024)
+start_date <- ymd('2023-01-01')
+end_date <- ymd('2024-12-31')
+df_final_co2 <- df_monthly_co2 %>%
+  filter(Date >= start_date & Date <= end_date)
+
+# --- 3. Generate Time Series Plot ---
+
+co2_plot <- ggplot(df_final_co2, aes(x = Date, y = Monthly_Mean_CO2)) +
+  
+  # Line and points
+  geom_line(color = "darkcyan", linewidth = 1) +
+  geom_point(color = "darkcyan", size = 2) +
+  
+  # Labels and Theme
+  labs(
+    title = "Monthly Mean CO\u2082 Concentration (Air Quality Egg)",
+    x = "Date",
+    y = expression("CO"[2]~"(ppm)")
+  ) +
+  scale_x_date(date_breaks = "3 months", date_labels = "%b %Y", 
+               limits = c(start_date, end_date)) +
+  
+  theme_minimal() +
+  theme(
+    plot.title = element_text(hjust = 0.5, face = "bold"),
+    axis.text.x = element_text(angle = 45, hjust = 1)
+  )
+
+# Display the plot
+print(co2_plot)
+```
+
+# fix temperature and precipitation plots
+
+```{r}
+# Load necessary libraries
+# If you haven't installed them, run: install.packages(c("tidyverse", "ggplot2", "lubridate", "scales", "patchwork"))
+library(tidyverse)
+library(ggplot2)
+library(dplyr) 
+library(lubridate) 
+library(scales) 
+library(patchwork) 
+
+# --- 1. Load Data ---
+df_dmar <- read.csv("Dust masses clean.csv")
+df_wx <- read.csv("FLG_region_Wx_MonthlyAve.csv")
+df_aq <- read.csv("daily_averages_2023-2025_AQEgg.csv")
+
+# --- 2. Data Cleaning and Aggregation (Same as before) ---
+dmar_daily_col <- "Accumulation.Rate..g.m2.day."
+df_monthly_dmar <- df_dmar %>%
+  filter(!is.na(!!sym(dmar_daily_col))) %>%
+  mutate(
+    Collection_Date = ymd(paste0("20", sub("T[0-9]{2}", "", Sample.ID)), quiet = TRUE),
+    Start_Date = Collection_Date - days(Sampling.interval..days.),
+    Start_Month_Year = floor_date(Start_Date, "month")
+  ) %>%
+  filter(!is.na(Start_Month_Year)) %>%
+  group_by(Start_Month_Year) %>%
+  summarise(Monthly_Mean_DMAR = mean(!!sym(dmar_daily_col), na.rm = TRUE), .groups = 'drop') %>%
+  rename(Date = Start_Month_Year)
+
+df_monthly_aq <- df_aq %>%
+  select(Date = 1, PM25_ugm3 = 9, PM10_ugm3 = 10) %>%
+  mutate(Date = mdy(Date, quiet = TRUE)) %>%
+  mutate(across(c(PM25_ugm3, PM10_ugm3), as.numeric)) %>%
+  filter(!is.na(Date) & !is.na(PM10_ugm3)) %>%
+  mutate(Month_Start = floor_date(Date, "month")) %>%
+  group_by(Month_Start) %>%
+  summarise(Monthly_Mean_PM25 = mean(PM25_ugm3, na.rm = TRUE),
+            Monthly_Mean_PM10 = mean(PM10_ugm3, na.rm = TRUE), .groups = 'drop') %>%
+  rename(Date = Month_Start)
+
+df_monthly_wx <- df_wx %>%
+  mutate(Date = as_date(Date, format="%Y-%m")) %>%
+  select(
+    Date,
+    FLG_Precipitation = 5,
+    FLG_Temperature = 4, # FLG Temp, corrected from previous step
+    Mean_Wind_Speed = 6,
+    Gust_Speed = 7
+  ) %>%
+  filter(!is.na(Date))
+
+
+# --- 3. Merge Data and Filter (Jan 2023 - Dec 2024) ---
+df_final <- full_join(df_monthly_dmar, df_monthly_wx, by = "Date") %>%
+  full_join(df_monthly_aq, by = "Date") %>%
+  arrange(Date)
+
+start_date <- ymd('2023-01-01')
+end_date <- ymd('2024-12-31')
+df_final <- df_final %>%
+  filter(Date >= start_date & Date <= end_date)
+
+# Define Fire Period for vertical line marker
+fire_start <- ymd('2024-09-25')
+fire_end <- ymd('2024-10-08')
+
+
+# --- 4. Define Common Plotting Layers ---
+fire_marker <- geom_rect(
+    aes(xmin = fire_start, xmax = fire_end, ymin = -Inf, ymax = Inf),
+    fill = "firebrick", alpha = 0.05
+)
+x_scale_common <- scale_x_date(
+    limits = c(start_date, end_date),
+    date_breaks = "3 months", 
+    date_labels = "%b %Y"
+)
+# Theme to remove all x-axis components
+theme_x_removed <- theme_minimal() + theme(
+    legend.position = "top", 
+    axis.title.x = element_blank(),
+    axis.text.x = element_blank(), 
+    axis.ticks.x = element_blank()
+)
+# Theme for top plot (shows X-axis labels/ticks on TOP and hides bottom components)
+theme_x_top_final <- theme_minimal() + theme(
+    legend.position = "top", 
+    axis.title.x = element_blank(), # Title is removed globally by patchwork
+    axis.text.x = element_blank(), # Hide bottom axis labels/ticks
+    axis.ticks.x = element_blank(),
+    # Show X-axis on top
+    axis.text.x.top = element_text(angle = 45, hjust = 0, size = 9),
+    axis.ticks.x.top = element_line(),
+    plot.margin = unit(c(10, 5, 0, 5), "pt")
+)
+# Theme for the final plot (with x-axis labels on bottom)
+theme_x_final_bottom <- theme_minimal() + theme(
+    legend.position = "top", 
+    axis.title.x = element_blank(),
+    axis.text.x = element_text(angle = 45, hjust = 1, size = 9),
+    axis.ticks.x = element_line()
+)
+
+
+# --- 5. Generate Individual Plot Objects (Corrected Themes) ---
+
+# --- Plot 1: PM2.5 and PM10 (TOP PLOT: X-axis labels/ticks on TOP) ---
+plot1 <- ggplot(df_final, aes(x = Date)) +
+    fire_marker +
+    geom_line(aes(y = Monthly_Mean_PM25, color = "PM2.5"), linewidth = 1) +
+    geom_line(aes(y = Monthly_Mean_PM10, color = "PM10"), linetype = "dashed", linewidth = 1) +
+    labs(y = expression(paste("PM (", mu, "g/", m^3, ")")), title = NULL) +
+    scale_color_manual(name = "Particulate Matter Concentration", values = c("PM2.5" = "red", "PM10" = "purple")) +
+    x_scale_common + 
+    # Use secondary x-axis (top) and ensure primary (bottom) is hidden
+    scale_x_date(limits = c(start_date, end_date), date_breaks = "3 months", date_labels = "%b %Y", position = "top") +
+    theme_x_removed + 
+    theme(
+        axis.text.x = element_blank(), 
+        axis.ticks.x = element_blank(),
+        axis.text.x.top = element_text(angle = 45, hjust = 0, size = 9),
+        axis.ticks.x.top = element_line(),
+        axis.title.x = element_blank(), 
+        plot.margin = unit(c(10, 5, 0, 5), "pt")
+    )
+
+
+# --- Plot 2: DMAR (Bar Graph) - Remove X-Axis Elements ---
+plot2 <- ggplot(df_final, aes(x = Date, y = Monthly_Mean_DMAR)) +
+    fire_marker +
+    geom_bar(aes(fill = "DMAR"), stat = "identity", alpha = 0.7, width = 20) +
+    labs(y = expression(paste("DMAR (g/", m^2, "/day)")), title = NULL) +
+    scale_fill_manual(name = "Dust Mass Accumulation Rate", values = c("DMAR" = "darkgreen")) +
+    x_scale_common + theme_x_removed
+
+
+# --- Plot 3: Wind Speed and Gusts (Line Graph) - Remove X-Axis Elements ---
+plot3 <- ggplot(df_final, aes(x = Date)) +
+    fire_marker +
+    geom_line(aes(y = Mean_Wind_Speed, color = "Mean Wind Speed"), linewidth = 1) +
+    geom_line(aes(y = Gust_Speed, color = "Gust Speed"), linetype = "dotted", linewidth = 1) +
+    labs(y = "Wind Speed (m/s)", title = NULL) +
+    scale_color_manual(name = "Wind at FLG", values = c("Mean Wind Speed" = "blue", "Gust Speed" = "skyblue")) +
+    x_scale_common + theme_x_removed
+
+
+# --- Plot 4: Precipitation and Temperature (Dual-Axis) - BOTTOM PLOT: Keep X-Axis Elements ---
+scale_factor_temp <- max(df_final$FLG_Precipitation, na.rm=TRUE) / max(df_final$FLG_Temperature, na.rm=TRUE)
+
+plot4 <- ggplot(df_final, aes(x = Date)) +
+    fire_marker +
+    geom_bar(aes(y = FLG_Precipitation, fill = "Precipitation (mm)"), stat = "identity", alpha = 0.6, width = 20) +
+    geom_line(aes(y = FLG_Temperature * scale_factor_temp, color = "Temperature (°C)"), linewidth = 1) +
+    
+    scale_y_continuous(
+        name = "Precipitation (mm)",
+        sec.axis = sec_axis(~ . / scale_factor_temp, name = expression("Temperature (\u00b0C)"))
+    ) +
+    
+    scale_fill_manual(name = "Precipitation (mm)", values = c("Precipitation (mm)" = "darkcyan")) +
+    scale_color_manual(name = "Temperature (°C)", values = c("Temperature (°C)" = "orange")) +
+    
+    labs(x = "Date", title = NULL) +
+    x_scale_common + theme_x_final_bottom # Use theme for bottom axis
+
+
+# --- 6. Combination Instruction (Final Output) ---
+
+AQstack_composed <- (plot1 / plot2 / plot3 / plot4) + 
+    plot_layout(guides = "collect") 
+
+# Apply the final annotation and theme adjustments
+AQstack_7 <- AQstack_composed + 
+    plot_annotation(
+        title = "", #removed Temporal Correlation of Air Quality, Dust Deposition, and Meteorology
+        subtitle = "" #removed Brigade Fire Period (Sept 25 - Oct 8, 2024) Highlighted
+    ) + 
+    theme(plot.margin = unit(c(5, 5, 5, 5), "pt"))
+
+# Print the final combined plot
+print(AQstack_7)
+
+
+# save plot
+# Save plot
+# To save the plot:
+ggsave("AQstack_7.svg", plot = AQstack_7, width = 12, height = 7, units = "in")
+
+
+```
+
+
+# final fix?
+```{r}
+# Load necessary libraries
+# If you haven't installed them, run: install.packages(c("tidyverse", "ggplot2", "lubridate", "scales", "patchwork"))
+library(tidyverse)
+library(ggplot2)
+library(dplyr)
+library(lubridate) 
+library(scales) 
+library(patchwork) 
+
+# --- 1. Load Data ---
+df_dmar <- read.csv("Dust masses clean.csv")
+df_wx <- read.csv("FLG_region_Wx_MonthlyAve.csv")
+df_aq <- read.csv("daily_averages_2023-2025_AQEgg.csv")
+
+# --- 2. Data Cleaning and Aggregation (Same as before) ---
+dmar_daily_col <- "Accumulation.Rate..g.m2.day."
+df_monthly_dmar <- df_dmar %>%
+  filter(!is.na(!!sym(dmar_daily_col))) %>%
+  mutate(
+    Collection_Date = ymd(paste0("20", sub("T[0-9]{2}", "", Sample.ID)), quiet = TRUE),
+    Start_Date = Collection_Date - days(Sampling.interval..days.),
+    Start_Month_Year = floor_date(Start_Date, "month")
+  ) %>%
+  filter(!is.na(Start_Month_Year)) %>%
+  group_by(Start_Month_Year) %>%
+  summarise(Monthly_Mean_DMAR = mean(!!sym(dmar_daily_col), na.rm = TRUE), .groups = 'drop') %>%
+  rename(Date = Start_Month_Year)
+
+df_monthly_aq <- df_aq %>%
+  select(Date = 1, PM25_ugm3 = 9, PM10_ugm3 = 10) %>%
+  mutate(Date = mdy(Date, quiet = TRUE)) %>%
+  mutate(across(c(PM25_ugm3, PM10_ugm3), as.numeric)) %>%
+  filter(!is.na(Date) & !is.na(PM10_ugm3)) %>%
+  mutate(Month_Start = floor_date(Date, "month")) %>%
+  group_by(Month_Start) %>%
+  summarise(Monthly_Mean_PM25 = mean(PM25_ugm3, na.rm = TRUE),
+            Monthly_Mean_PM10 = mean(PM10_ugm3, na.rm = TRUE), .groups = 'drop') %>%
+  rename(Date = Month_Start)
+
+# C. WX Data: Monthly Means (FLG)
+df_monthly_wx <- df_wx %>%
+  mutate(Date = as_date(Date, format="%Y-%m")) %>%
+  select(
+    Date,
+    # *** CORRECTION APPLIED HERE ***
+    FLG_Precipitation = 5,   # CORRECT: Precipitation (mm) - FLG is column 5
+    FLG_Temperature = 4,     # CORRECT: Mean Temperature (oC) - FLG is column 4
+    Mean_Wind_Speed = 6,
+    Gust_Speed = 7
+  ) %>%
+  filter(!is.na(Date))
+
+
+# --- 3. Merge Data and Filter (Jan 2023 - Dec 2024) ---
+df_final <- full_join(df_monthly_dmar, df_monthly_wx, by = "Date") %>%
+  full_join(df_monthly_aq, by = "Date") %>%
+  arrange(Date)
+
+start_date <- ymd('2023-01-01')
+end_date <- ymd('2024-12-31')
+df_final <- df_final %>%
+  filter(Date >= start_date & Date <= end_date)
+
+# Define Fire Period for vertical line marker
+fire_start <- ymd('2024-09-25')
+fire_end <- ymd('2024-10-08')
+
+
+# --- 4. Define Common Plotting Layers ---
+fire_marker <- geom_rect(
+    aes(xmin = fire_start, xmax = fire_end, ymin = -Inf, ymax = Inf),
+    fill = "firebrick", alpha = 0.2
+)
+x_scale_common <- scale_x_date(
+    limits = c(start_date, end_date),
+    date_breaks = "3 months", 
+    date_labels = "%b %Y"
+)
+# Theme to remove all x-axis components
+theme_x_removed <- theme_minimal() + theme(
+    legend.position = "top", 
+    axis.title.x = element_blank(),
+    axis.text.x = element_blank(), 
+    axis.ticks.x = element_blank()
+)
+# Theme for top plot (shows X-axis labels/ticks on TOP and hides bottom components)
+theme_x_top_final <- theme_minimal() + theme(
+    legend.position = "top", 
+    axis.title.x = element_blank(), # Title is removed globally by patchwork
+    axis.text.x = element_blank(), # Hide bottom axis labels/ticks
+    axis.ticks.x = element_blank(),
+    # Show X-axis on top
+    axis.text.x.top = element_text(angle = 45, hjust = 0, size = 9),
+    axis.ticks.x.top = element_line(),
+    plot.margin = unit(c(10, 5, 0, 5), "pt")
+)
+# Theme for the final plot (with x-axis labels on bottom)
+theme_x_final_bottom <- theme_minimal() + theme(
+    legend.position = "top", 
+    axis.title.x = element_blank(),
+    axis.text.x = element_text(angle = 45, hjust = 1, size = 9),
+    axis.ticks.x = element_line()
+)
+
+
+# --- 5. Generate Individual Plot Objects (Corrected Themes) ---
+
+# --- Plot 1: PM2.5 and PM10 (TOP PLOT: X-axis labels/ticks on TOP) ---
+plot1 <- ggplot(df_final, aes(x = Date)) +
+    fire_marker +
+    geom_line(aes(y = Monthly_Mean_PM25, color = "PM2.5"), linewidth = 1) +
+    geom_line(aes(y = Monthly_Mean_PM10, color = "PM10"), linetype = "dashed", linewidth = 1) +
+    labs(y = expression(paste("PM (", mu, "g/", m^3, ")")), title = NULL) +
+    scale_color_manual(name = "Particulate Matter Concentration", values = c("PM2.5" = "red", "PM10" = "purple")) +
+    x_scale_common + 
+    scale_x_date(limits = c(start_date, end_date), date_breaks = "3 months", date_labels = "%b %Y", position = "top") +
+    theme_x_removed + 
+    theme(
+        axis.text.x = element_blank(), 
+        axis.ticks.x = element_blank(),
+        axis.text.x.top = element_text(angle = 45, hjust = 0, size = 9),
+        axis.ticks.x.top = element_line(),
+        axis.title.x = element_blank(), 
+        plot.margin = unit(c(10, 5, 0, 5), "pt")
+    )
+
+
+# --- Plot 2: DMAR (Bar Graph) - Remove X-Axis Elements ---
+plot2 <- ggplot(df_final, aes(x = Date, y = Monthly_Mean_DMAR)) +
+    fire_marker +
+    geom_bar(aes(fill = "DMAR"), stat = "identity", alpha = 0.7, width = 20) +
+    labs(y = expression(paste("DMAR (g/", m^2, "/day)")), title = NULL) +
+    scale_fill_manual(name = "Dust Mass Accumulation Rate", values = c("DMAR" = "darkgreen")) +
+    x_scale_common + theme_x_removed
+
+
+# --- Plot 3: Wind Speed and Gusts (Line Graph) - Remove X-Axis Elements ---
+plot3 <- ggplot(df_final, aes(x = Date)) +
+    fire_marker +
+    geom_line(aes(y = Mean_Wind_Speed, color = "Mean Wind Speed"), linewidth = 1) +
+    geom_line(aes(y = Gust_Speed, color = "Gust Speed"), linetype = "dotted", linewidth = 1) +
+    labs(y = "Wind Speed (m/s)", title = NULL) +
+    scale_color_manual(name = "Wind Metrics (FLG)", values = c("Mean Wind Speed" = "blue", "Gust Speed" = "skyblue")) +
+    x_scale_common + theme_x_removed
+
+
+# --- Plot 4: Precipitation and Temperature (Dual-Axis) - BOTTOM PLOT: Keep X-Axis Elements ---
+scale_factor_temp <- max(df_final$FLG_Precipitation, na.rm=TRUE) / max(df_final$FLG_Temperature, na.rm=TRUE)
+
+plot4 <- ggplot(df_final, aes(x = Date)) +
+    fire_marker +
+    geom_bar(aes(y = FLG_Precipitation, fill = "Precipitation (mm)"), stat = "identity", alpha = 0.6, width = 20) +
+    geom_line(aes(y = FLG_Temperature * scale_factor_temp, color = "Temperature (°C)"), linewidth = 1) +
+    
+    scale_y_continuous(
+        name = "Precipitation (mm)",
+        sec.axis = sec_axis(~ . / scale_factor_temp, name = expression("Temperature (\u00b0C)"))
+    ) +
+    
+    scale_fill_manual(name = "Precipitation (mm)", values = c("Precipitation (mm)" = "darkcyan")) +
+    scale_color_manual(name = "Temperature (°C)", values = c("Temperature (°C)" = "orange")) +
+    
+    labs(x = "Date", title = NULL) +
+    x_scale_common + theme_x_final_bottom # Use theme for bottom axis
+
+
+# --- 6. Combination Instruction (Final Output) ---
+
+AQstack_composed <- (plot1 / plot2 / plot3 / plot4) + 
+    plot_layout(guides = "collect") 
+
+# Apply the final annotation and theme adjustments
+AQstack_final <- AQstack_composed + 
+    plot_annotation(
+        title = "Temporal Correlation of Air Quality, Dust Deposition, and Meteorology",
+        subtitle = "Brigade Fire Period (Sept 25 - Oct 8, 2024) Highlighted"
+    ) + 
+    theme(plot.margin = unit(c(5, 5, 5, 5), "pt"))
+
+# Print the final combined plot
+print(AQstack_final)
+```
+
+
+#DMAR at specific Dust Traps: T01, T07, T09, T11, T12
+```{r}
+# 1. Install and Load Required Libraries
+# Run this line only if you don't have the tidyverse package installed
+# install.packages("tidyverse")
+library(tidyverse)
+library(ggplot2)
+
+# --- Configuration ---
+# Define the path to your file (assuming it is in your working directory)
+file_path <- "Dust masses clean 2.csv"
+traps_to_plot <- c("T01", "T07", "T09", "T11", "T12")
+start_date <- as.Date("2023-01-01")
+end_date <- as.Date("2024-12-31")
+
+# 2. Data Loading and Cleaning
+df <- read_csv(file_path) %>%
+  # Select and rename necessary columns
+  select(
+    `Dust Trap`, 
+    `Sample ID`, 
+    `Accumulation Rate (g/m2/day)`
+  ) %>%
+  # Rename the DMAR column for cleaner code
+  rename(
+    DMAR = `Accumulation Rate (g/m2/day)`,
+    TrapID = `Dust Trap`
+  ) %>%
+  # Filter out rows where TrapID is NA and strip whitespace
+  filter(!is.na(TrapID)) %>%
+  mutate(TrapID = trimws(TrapID)) %>%
+  
+  # Filter for the required traps
+  filter(TrapID %in% traps_to_plot) %>%
+  
+  # 3. Date Extraction and Filtering
+  # Extract the last 6 digits (YYMMDD) from 'Sample ID' and prepend '20'
+  mutate(
+    Date_Str = str_sub(`Sample ID`, -6),
+    # Convert to Date format (e.g., 230408 -> 2023-04-08)
+    Date = as.Date(paste0("20", Date_Str), format = "%Y%m%d")
+  ) %>%
+  
+  # Filter by the required date range
+  filter(Date >= start_date, Date <= end_date) %>%
+  
+  # Sort the data by TrapID and Date for consistent plotting order
+  arrange(TrapID, Date)
+
+# 4. Generate Separate Bar Graphs
+
+# Create a list of plots using the 'map' function
+plot_list <- traps_to_plot %>%
+  # Filter the data for each trap and create a plot
+  map(~ {
+    trap_data <- df %>% filter(TrapID == .x)
+    
+    # Generate the plot
+    p <- ggplot(trap_data, aes(x = Date, y = DMAR)) +
+      geom_bar(stat = "identity", fill = "#E64B35") + # Use "identity" to plot the DMAR value directly
+      labs(
+        title = paste("DMAR Bar Graph for Trap", .x),
+        x = "Collection Date",
+        y = expression(DMAR~~(g/m^2/day)) # Use expression() for superscripts/subscripts
+      ) +
+      scale_x_date(date_breaks = "1 month", date_labels = "%b %Y") + # Customize x-axis labels %Y-%m-%d
+      theme_minimal() +
+      theme(
+        plot.title = element_text(hjust = 0.5, face = "bold"),
+        axis.text.x = element_text(angle = 45, hjust = 1),
+        panel.grid.major.x = element_blank() # Remove vertical grid lines for bar chart
+      )
+    
+    # Save the plot to a file
+    file_name <- paste0("DMAR_Bar_Trap_", .x, ".png")
+    ggsave(file_name, plot = p, width = 10, height = 6)
+    
+    return(p)
+  })
+
+# To display all plots in the R console/environment (optional, depending on your setup)
+print(plot_list)
+```
+
+
+
+
+
+#Redo Mapping with Median
+
+```{r}
+# 1. Install and Load Necessary Packages (if not already installed)
+# install.packages("tidyverse")
+# install.packages("viridis")
+
+library(tidyverse)
+library(viridis)
+
+# 2. Re-create the data frame from scratch using the correct column types
+# This bypasses the potentially corrupt data types/structure in the loaded CSV file
+df_plot <- tibble(
+  `Dust Trap` = c('T01', 'T02', 'T03', 'T05', 'T06', 'T07', 'T08', 'T09', 'T10', 'T11', 'T12', 'T13', 'T14'),
+  `Location Name` = c('Ponderosa Parkway', 'Near Cedar Drive', 'McMillan Mesa', 'Sedona Heritage Museum', 'Babbitt Ranches: next to the corral', "Lomaki Pueblo open field", "O' Neill Crater: northwest flank", 'Marshall Lake', 'Ashurst Lake', 'Arboretum at FLG, meadow', 'Little Colorado River', 'Little Colorado River', 'Soap Creek'),
+  `Latitude (degrees)` = c(35.200540, 35.215269, 35.204049, 34.878209, 35.584455, 35.584152, 35.259830, 35.118315, 35.016173, 35.162290, 35.723432, 35.682017, 36.750963),
+  `Longitude (degrees)` = c(-111.630806, -111.630366, -111.626195, -111.761419, -111.512547, -111.501707, -111.465403, -111.529594, -111.416919, -111.731353, -111.320759, -111.475207, -111.715697),
+  `Elevation (m)` = c(2129, 2156, 2152, 1335, 1661, 1646, 1995, 2190, 2177, 2167, 1282, 1565, 1236),
+  `Median DMAR (g/m2/day)` = c(0.043386, 0.055154, 0.017721, 0.019765, 0.026498, 0.024056, 0.028772, 0.066416, 0.012974, 0.113062, 0.172824, 0.096741, 0.015522)
+)
+
+# 3. Generate the Spatial Distribution Plot
+# We use the explicit, correct mapping: Longitude -> X, Latitude -> Y
+ggplot(df_plot, aes(x = `Longitude (degrees)`, y = `Latitude (degrees)`)) +
+  # Create the points
+  geom_point(aes(color = `Median DMAR (g/m2/day)`, size = `Median DMAR (g/m2/day)`)) +
+  
+  # Use the 'viridis' continuous color scale
+  scale_color_viridis_c(
+    name = expression("Median DMAR (" * g/m^2/day * ")"),
+    option = "D" 
+  ) +
+  
+  # Customize the size scale
+  scale_size_continuous(range = c(2, 6), guide = "none") +
+  
+  # Set labels and title
+  labs(
+    title = "Spatial Distribution of Median DMAR (g/m^2/day) with Grid Lines",
+    x = "Longitude (degrees)",
+    y = "Latitude (degrees)"
+  ) +
+  
+  # Customize the theme to include vertical grid lines
+  theme_minimal() +
+  theme(
+    # Explicitly enable major vertical grid lines (x-axis)
+    panel.grid.major.x = element_line(colour = "gray", linewidth = 0.5, linetype = 1),
+    # Explicitly enable major horizontal grid lines (y-axis)
+    panel.grid.major.y = element_line(colour = "gray", linewidth = 0.5, linetype = 1),
+    
+    # Center the plot title
+    plot.title = element_text(hjust = 0.5)
+  )
+```
+
+#add a topo basemap
+
+```{r}
+# 1. Install and Load Necessary Packages
+# install.packages("tidyverse")
+# install.packages("tmap") 
+# install.packages("sf") # tmap often requires sf
+
+library(tidyverse)
+library(tmap)
+library(sf)
+
+# 2. Re-create the data frame with correct types 
+df_plot <- tibble(
+  `Dust Trap` = c('T01', 'T02', 'T03', 'T05', 'T06', 'T07', 'T08', 'T09', 'T10', 'T11', 'T12', 'T13', 'T14'),
+  `Location Name` = c('Ponderosa Parkway', 'Near Cedar Drive', 'McMillan Mesa', 'Sedona Heritage Museum', 'Babbitt Ranches: next to the corral', "Lomaki Pueblo open field", "O' Neill Crater: northwest flank", 'Marshall Lake', 'Ashurst Lake', 'Arboretum at FLG, meadow', 'Little Colorado River', 'Little Colorado River', 'Soap Creek'),
+  `Latitude (degrees)` = c(35.200540, 35.215269, 35.204049, 34.878209, 35.584455, 35.584152, 35.259830, 35.118315, 35.016173, 35.162290, 35.723432, 35.682017, 36.750963),
+  `Longitude (degrees)` = c(-111.630806, -111.630366, -111.626195, -111.761419, -111.512547, -111.501707, -111.465403, -111.529594, -111.416919, -111.731353, -111.320759, -111.475207, -111.715697),
+  `Elevation (m)` = c(2129, 2156, 2152, 1335, 1661, 1646, 1995, 2190, 2177, 2167, 1282, 1565, 1236),
+  `Median DMAR (g/m2/day)` = c(0.043386, 0.055154, 0.017721, 0.019765, 0.026498, 0.024056, 0.028772, 0.066416, 0.012974, 0.113062, 0.172824, 0.096741, 0.015522)
+)
+
+# 3. Convert the data frame to a spatial (sf) object
+# tmap requires data to be a spatial object for mapping
+df_sf <- st_as_sf(
+  df_plot,
+  coords = c("Longitude (degrees)", "Latitude (degrees)"),
+  crs = 4326 # WGS 84 coordinate system
+)
+
+# 4. Generate the Map using tmap
+map_plot <- tm_shape(df_sf) +
+  # Use OpenTopoMap for topographic context (includes rivers and elevation shading)
+  tm_basemap("OpenTopoMap") +
+  
+  # Layer the dust trap points
+  tm_dots(
+    col = "Median DMAR (g/m2/day)",          # Color by DMAR
+    size = "Median DMAR (g/m2/day)",         # Size by DMAR
+    palette = "viridis",                     # Use the viridis color scheme
+    title = expression("Median DMAR (" * g/m^2/day * ")"),
+    popup.vars = c("Dust Trap", "Location Name", "Median DMAR (g/m2/day)"), # Tooltips for interactive mode
+    legend.show = TRUE                       # Show the legend for color
+  ) +
+  
+  # Add map elements like scale bar and compass
+  tm_scale_bar(position = c("left", "bottom")) +
+  tm_compass(position = c("right", "top")) +
+  
+  # Set map title and customize layout
+  tm_layout(
+    title = "", #Spatial Distribution of Median DMAR on Topographic Basemap
+    main.title.position = "center",
+    legend.outside = TRUE,
+    frame = FALSE # Remove map frame
+  )
+
+# 5. Display the map (tmap automatically handles the display)
+map_plot
+```
+
+# save map
+```{r}
+tmap_save(
+  tm = map_plot,
+  filename = "DMAR_Topographic_Map.png",
+  width = 8, 
+  height = 7,
+  units = "in",
+  dpi = 300 # High resolution for print/presentation quality
+)
+```
+
+# map uses API
+```{r}
+# 1. Install and Load Necessary Packages (if not already installed)
+# install.packages("tidyverse")
+# install.packages("viridis")
+# install.packages("ggmap")
+# install.packages("sf") 
+
+library(tidyverse)
+library(viridis)
+library(ggmap)
+library(sf)
+
+# 2. Re-create the data frame with correct types (to ensure data integrity)
+df_plot <- tibble(
+  `Dust Trap` = c('T01', 'T02', 'T03', 'T05', 'T06', 'T07', 'T08', 'T09', 'T10', 'T11', 'T12', 'T13', 'T14'),
+  `Location Name` = c('Ponderosa Parkway', 'Near Cedar Drive', 'McMillan Mesa', 'Sedona Heritage Museum', 'Babbitt Ranches: next to the corral', "Lomaki Pueblo open field", "O' Neill Crater: northwest flank", 'Marshall Lake', 'Ashurst Lake', 'Arboretum at FLG, meadow', 'Little Colorado River', 'Little Colorado River', 'Soap Creek'),
+  `Latitude (degrees)` = c(35.200540, 35.215269, 35.204049, 34.878209, 35.584455, 35.584152, 35.259830, 35.118315, 35.016173, 35.162290, 35.723432, 35.682017, 36.750963),
+  `Longitude (degrees)` = c(-111.630806, -111.630366, -111.626195, -111.761419, -111.512547, -111.501707, -111.465403, -111.529594, -111.416919, -111.731353, -111.320759, -111.475207, -111.715697),
+  `Elevation (m)` = c(2129, 2156, 2152, 1335, 1661, 1646, 1995, 2190, 2177, 2167, 1282, 1565, 1236),
+  `Median DMAR (g/m2/day)` = c(0.043386, 0.055154, 0.017721, 0.019765, 0.026498, 0.024056, 0.028772, 0.066416, 0.012974, 0.113062, 0.172824, 0.096741, 0.015522)
+)
+
+# 3. Define the Bounding Box (BBOX) for the Map
+lon_range <- range(df_plot$`Longitude (degrees)`)
+lat_range <- range(df_plot$`Latitude (degrees)`)
+
+bbox_data <- c(
+  left = lon_range[1] - 0.8,
+  bottom = lat_range[1] - 0.4,
+  right = lon_range[2] + 0.8,
+  top = lat_range[2] + 0.4
+)
+
+# 4. Set your Stadia Maps API Key (CRITICAL STEP)
+# You MUST replace "YOUR_STADIA_API_KEY_HERE" with your actual key.
+# This step requires you to obtain a key from the Stadia Maps website.
+register_stadiamaps(key = "33221a81-e7d0-443a-8f90-d16e90deb083")
+
+# 5. Fetch the Topographic Basemap using the correct function and style
+# This uses the deprecated Stamen terrain style now hosted by Stadia Maps.
+base_map <- get_stadiamap(
+  bbox = bbox_data,
+  zoom = 9, 
+  maptype = "stamen_terrain" 
+)
+
+# 6. Generate the Final Plot
+ggmap(base_map) +
+  # Layer the dust trap data points
+  geom_point(
+    data = df_plot,
+    aes(x = `Longitude (degrees)`, y = `Latitude (degrees)`, 
+        color = `Median DMAR (g/m2/day)`, size = `Median DMAR (g/m2/day)`),
+    inherit.aes = FALSE 
+  ) +
+  
+  # Use the 'viridis' continuous color scale
+  scale_color_viridis_c(
+    name = expression("Median DMAR (" * g/m^2/day * ")"),
+    option = "D" 
+  ) +
+  
+  # Customize the size scale and hide its legend
+  scale_size_continuous(range = c(3, 8), guide = "none") +
+  
+  # Set labels and title
+  labs(
+    title = "Spatial Distribution of Median DMAR on Stamen Terrain Basemap",
+    x = "Longitude (degrees)",
+    y = "Latitude (degrees)"
+  ) +
+  
+  # Customize the theme
+  theme(
+    plot.title = element_text(hjust = 0.5)
+  )
+```
+
+# save map
+```{r}
+# Saves the last plot displayed in the R session
+ggsave(
+  filename = "DMAR_Stamen_Terrain_Map_2.png",
+  width = 9, 
+  height = 8, 
+  units = "in",
+  dpi = 300 # High resolution for quality output
+)
+```
+
+# Add legend the Stamen Terrain map MISSING DATA POINTS
+```{r}
+# 1. Install and Load Necessary Packages (if not already installed)
+# install.packages("tidyverse")
+# install.packages("viridis")
+# install.packages("ggmap")
+# install.packages("sf") 
+
+library(tidyverse)
+library(viridis)
+library(ggmap)
+library(sf)
+
+# 2. Re-create the data frame with correct types (to ensure data integrity)
+df_plot <- tibble(
+ `Dust Trap` = c('T01', 'T02', 'T03', 'T05', 'T06', 'T07', 'T08', 'T09', 'T10', 'T11', 'T12', 'T13', 'T14'),
+ `Location Name` = c('Ponderosa Parkway', 'Near Cedar Drive', 'McMillan Mesa', 'Sedona Heritage Museum', 'Babbitt Ranches: next to the corral', "Lomaki Pueblo open field", "O' Neill Crater: northwest flank", 'Marshall Lake', 'Ashurst Lake', 'Arboretum at FLG, meadow', 'Little Colorado River', 'Little Colorado River', 'Soap Creek'),
+ `Latitude (degrees)` = c(35.200540, 35.215269, 35.204049, 34.878209, 35.584455, 35.584152, 35.259830, 35.118315, 35.016173, 35.162290, 35.723432, 35.682017, 36.750963),
+ `Longitude (degrees)` = c(-111.630806, -111.630366, -111.626195, -111.761419, -111.512547, -111.501707, -111.465403, -111.529594, -111.416919, -111.731353, -111.320759, -111.475207, -111.715697),
+ `Elevation (m)` = c(2129, 2156, 2152, 1335, 1661, 1646, 1995, 2190, 2177, 2167, 1282, 1565, 1236),
+ `Median DMAR (g/m2/day)` = c(0.043386, 0.055154, 0.017721, 0.019765, 0.026498, 0.024056, 0.028772, 0.066416, 0.012974, 0.113062, 0.172824, 0.096741, 0.015522)
+)
+
+# 3. Define the Bounding Box (BBOX) for the Map
+lon_range <- range(df_plot$`Longitude (degrees)`)
+lat_range <- range(df_plot$`Latitude (degrees)`)
+
+bbox_data <- c(
+ left = -111.0,         # Fixed West Longitude Limit
+ bottom = lat_range[1] - 0.2, # Automatic South Latitude Limit
+ right = -110.0,        # Fixed East Longitude Limit
+ top = lat_range[2] + 0.2      # Automatic North Latitude Limit
+)
+
+# 4. Set your Stadia Maps API Key (CRITICAL STEP)
+# The key provided in your previous prompt is used here.
+register_stadiamaps(key = "33221a81-e7d0-443a-8f90-d16e90deb083")
+
+# 5. Fetch the Topographic Basemap using the correct function and style
+base_map <- get_stadiamap(
+ bbox = bbox_data,
+ zoom = 9,
+ maptype = "stamen_terrain"
+)
+
+# 6. Generate the Final Plot
+ggmap(base_map) +
+ # Layer the dust trap data points
+ geom_point(
+ data = df_plot,
+ aes(x = `Longitude (degrees)`, y = `Latitude (degrees)`,
+ color = `Median DMAR (g/m2/day)`, size = `Median DMAR (g/m2/day)`),
+ inherit.aes = FALSE
+ ) +
+ 
+ # Use the 'viridis' continuous color scale
+ scale_color_viridis_c(
+ name = expression("Median DMAR (" * g/m^2/day * ")"),
+ option = "D"
+ ) +
+
+ # *** MODIFICATION: Customize the size scale and SHOW its legend ***
+ scale_size_continuous(
+    name = expression("Median DMAR (" * g/m^2/day * ")"), # Set the legend title
+    range = c(3, 8) 
+  ) +
+ 
+ # Set labels and title
+ labs(
+ title = "Spatial Distribution of Median DMAR on Stamen Terrain Basemap (Longitudes -111 to -110)",
+ x = "Longitude (degrees)",
+ y = "Latitude (degrees)"
+ ) +
+ 
+ # Customize the theme
+ theme(
+ plot.title = element_text(hjust = 0.5)
+ )
+```
+
+# API 33221a81-e7d0-443a-8f90-d16e90deb083
+```{r}
+# 1. Install and Load Necessary Packages
+# library(tidyverse)
+# library(viridis)
+# library(ggmap)
+# library(sf) 
+
+library(tidyverse)
+library(viridis)
+library(ggmap)
+library(sf)
+
+# 2. Re-create the data frame with correct types (to ensure data integrity)
+df_plot <- tibble(
+ `Dust Trap` = c('T01', 'T02', 'T03', 'T05', 'T06', 'T07', 'T08', 'T09', 'T10', 'T11', 'T12', 'T13', 'T14'),
+ `Location Name` = c('Ponderosa Parkway', 'Near Cedar Drive', 'McMillan Mesa', 'Sedona Heritage Museum', 'Babbitt Ranches: next to the corral', "Lomaki Pueblo open field", "O' Neill Crater: northwest flank", 'Marshall Lake', 'Ashurst Lake', 'Arboretum at FLG, meadow', 'Little Colorado River', 'Little Colorado River', 'Soap Creek'),
+ `Latitude (degrees)` = c(35.200540, 35.215269, 35.204049, 34.878209, 35.584455, 35.584152, 35.259830, 35.118315, 35.016173, 35.162290, 35.723432, 35.682017, 36.750963),
+ `Longitude (degrees)` = c(-111.630806, -111.630366, -111.626195, -111.761419, -111.512547, -111.501707, -111.465403, -111.529594, -111.416919, -111.731353, -111.320759, -111.475207, -111.715697),
+ `Elevation (m)` = c(2129, 2156, 2152, 1335, 1661, 1646, 1995, 2190, 2177, 2167, 1282, 1565, 1236),
+ `Median DMAR (g/m2/day)` = c(0.043386, 0.055154, 0.017721, 0.019765, 0.026498, 0.024056, 0.028772, 0.066416, 0.012974, 0.113062, 0.172824, 0.096741, 0.015522)
+)
+
+# 3. Define the Bounding Box (BBOX) with CORRECTED Longitude Limits
+# Map bounds set to [-112.0, -111.0] to contain the data cluster [-111.76, -111.32]
+lat_range <- range(df_plot$`Latitude (degrees)`)
+
+bbox_data <- c(
+ left = -112.0 - 0.8,         # Set West Longitude Limit
+ bottom = lat_range[1] - 0.4, # Automatic South Latitude Limit
+ right = -111.0 + 0.8,        # Set East Longitude Limit
+ top = lat_range[2] + 0.4      # Automatic North Latitude Limit
+)
+
+# 4. Set your Stadia Maps API Key (Using the key provided previously)
+register_stadiamaps(key = "API HERE")
+
+# 5. Fetch the Topographic Basemap using the correct function and style
+base_map <- get_stadiamap(
+ bbox = bbox_data,
+ zoom = 9,
+ maptype = "stamen_terrain"
+)
+
+# 6. Generate the Final Plot
+ggmap(base_map) +
+ # Layer the dust trap data points
+ geom_point(
+ data = df_plot,
+ aes(x = `Longitude (degrees)`, y = `Latitude (degrees)`,
+ color = `Median DMAR (g/m2/day)`, size = `Median DMAR (g/m2/day)`),
+ inherit.aes = FALSE
+ ) +
+
+ # Use the 'viridis' continuous color scale (Color Legend)
+ scale_color_viridis_c(
+ name = expression("Median DMAR (" * g/m^2/day * ")"),
+ option = "D"
+ ) +
+
+ # *** MODIFICATION: Customize the size scale and SHOW its legend ***
+ scale_size_continuous(
+    name = expression("Median DMAR (" * g/m^2/day * ")"), # Set the legend title
+    range = c(3, 8) 
+  ) +
+
+ # Set labels and title
+ labs(
+ title = "Spatial Distribution of Median DMAR on Stamen Terrain Basemap (Corrected Bounds)",
+ x = "Longitude (degrees)",
+ y = "Latitude (degrees)"
+ ) +
+
+ # Customize the theme
+ theme(
+ plot.title = element_text(hjust = 0.5)
+ )
+```
+# SAVE MAP 3
+```{r}
+# Saves the last plot displayed in the R session
+ggsave(
+  filename = "DMAR_Stamen_Terrain_Map_3.png",
+  width = 9, 
+  height = 8, 
+  units = "in",
+  dpi = 300 # High resolution for quality output
+)
+```
+
+# tick map at every 0.5 degree lon
+```{r}
+# 1. Install and Load Necessary Packages
+# library(tidyverse)
+# library(viridis)
+# library(ggmap)
+# library(sf) 
+
+library(tidyverse)
+library(viridis)
+library(ggmap)
+library(sf)
+
+# 2. Re-create the data frame with correct types (to ensure data integrity)
+df_plot <- tibble(
+ `Dust Trap` = c('T01', 'T02', 'T03', 'T05', 'T06', 'T07', 'T08', 'T09', 'T10', 'T11', 'T12', 'T13', 'T14'),
+ `Location Name` = c('Ponderosa Parkway', 'Near Cedar Drive', 'McMillan Mesa', 'Sedona Heritage Museum', 'Babbitt Ranches: next to the corral', "Lomaki Pueblo open field", "O' Neill Crater: northwest flank", 'Marshall Lake', 'Ashurst Lake', 'Arboretum at FLG, meadow', 'Little Colorado River', 'Little Colorado River', 'Soap Creek'),
+ `Latitude (degrees)` = c(35.200540, 35.215269, 35.204049, 34.878209, 35.584455, 35.584152, 35.259830, 35.118315, 35.016173, 35.162290, 35.723432, 35.682017, 36.750963),
+ `Longitude (degrees)` = c(-111.630806, -111.630366, -111.626195, -111.761419, -111.512547, -111.501707, -111.465403, -111.529594, -111.416919, -111.731353, -111.320759, -111.475207, -111.715697),
+ `Elevation (m)` = c(2129, 2156, 2152, 1335, 1661, 1646, 1995, 2190, 2177, 2167, 1282, 1565, 1236),
+ `Median DMAR (g/m2/day)` = c(0.043386, 0.055154, 0.017721, 0.019765, 0.026498, 0.024056, 0.028772, 0.066416, 0.012974, 0.113062, 0.172824, 0.096741, 0.015522)
+)
+
+# 3. Define the Bounding Box (BBOX)
+# The calculated bounds are approx [-112.8, 34.4] to [-110.2, 37.2]
+lat_range <- range(df_plot$`Latitude (degrees)`)
+
+bbox_data <- c(
+left = -112.0 - 0.8,
+ bottom = lat_range[1] - 0.4, 
+ right = -111.0 + 0.8,
+top = lat_range[2] + 0.4
+)
+
+# 4. Set your Stadia Maps API Key
+register_stadiamaps(key = "33221a81-e7d0-443a-8f90-d16e90deb083")
+
+# 5. Fetch the Topographic Basemap using the correct function and style
+base_map <- get_stadiamap(
+ bbox = bbox_data,
+ zoom = 9,
+ maptype = "stamen_terrain"
+)
+
+# 6. Generate the Final Plot
+ggmap(base_map) +
+ # Layer the dust trap data points
+ geom_point(
+ data = df_plot,
+ aes(x = `Longitude (degrees)`, y = `Latitude (degrees)`,
+ color = `Median DMAR (g/m2/day)`, size = `Median DMAR (g/m2/day)`),
+ inherit.aes = FALSE
+ ) +
+
+ # *** MODIFICATION: Set Longitude axis breaks every 0.5 degrees ***
+  scale_x_continuous(
+    breaks = seq(floor(bbox_data["left"] / 0.5) * 0.5, ceiling(bbox_data["right"] / 0.5) * 0.5, by = 0.5),
+    name = "Longitude (degrees)" # Redefine axis label since we used scale_x_continuous
+  ) +
+
+ # Use the 'viridis' continuous color scale (Color Legend)
+ scale_color_viridis_c(
+ name = expression("Median DMAR (" * g/m^2/day * ")"),
+ option = "D"
+ ) +
+
+ # Customize the size scale and SHOW its legend
+ scale_size_continuous(
+ name = expression("Median DMAR (" * g/m^2/day * ")"),
+range = c(3, 8)
+ ) +
+
+ # Set labels and title
+ labs(
+title = "Spatial Distribution of Median DMAR on Stamen Terrain Basemap (0.5° Longitude Ticks)",
+ y = "Latitude (degrees)" # Only set Y-axis label here, X is set in scale_x_continuous
+ ) +
+
+ # Customize the theme
+ theme(
+ plot.title = element_text(hjust = 0.5)
+ )
+```
+# place a compass rose and scale bar w errors
+
+
+
+# WTF
+```{r}
+# 1. Install and Load Necessary Packages
+library(tidyverse)
+library(viridis)
+library(ggmap)
+library(sf)
+library(ggspatial) 
+library(RColorBrewer) # Often useful for palette control
+
+# 2. Re-create the data frame with correct types
+df_plot <- tibble(
+ `Dust Trap` = c('T01', 'T02', 'T03', 'T05', 'T06', 'T07', 'T08', 'T09', 'T10', 'T11', 'T12', 'T13', 'T14'),
+ `Location Name` = c('Ponderosa Parkway', 'Near Cedar Drive', 'McMillan Mesa', 'Sedona Heritage Museum', 'Babbitt Ranches: next to the corral', "Lomaki Pueblo open field", "O' Neill Crater: northwest flank", 'Marshall Lake', 'Ashurst Lake', 'Arboretum at FLG, meadow', 'Little Colorado River', 'Little Colorado River', 'Soap Creek'),
+ `Latitude (degrees)` = c(35.200540, 35.215269, 35.204049, 34.878209, 35.584455, 35.584152, 35.259830, 35.118315, 35.016173, 35.162290, 35.723432, 35.682017, 36.750963),
+ `Longitude (degrees)` = c(-111.630806, -111.630366, -111.626195, -111.761419, -111.512547, -111.501707, -111.465403, -111.529594, -111.416919, -111.731353, -111.320759, -111.475207, -111.715697),
+ `Elevation (m)` = c(2129, 2156, 2152, 1335, 1661, 1646, 1995, 2190, 2177, 2167, 1282, 1565, 1236),
+ `Median DMAR (g/m2/day)` = c(0.043386, 0.055154, 0.017721, 0.019765, 0.026498, 0.024056, 0.028772, 0.066416, 0.012974, 0.113062, 0.172824, 0.096741, 0.015522)
+)
+
+# 3. Define the Bounding Box (BBOX)
+lat_range <- range(df_plot$`Latitude (degrees)`)
+
+bbox_data <- c(
+ left = -112.0 - 0.8,
+ bottom = lat_range[1] - 0.4, 
+ right = -111.0 + 0.8, 
+top = lat_range[2] + 0.4
+)
+
+# 4. Set your Stadia Maps API Key
+register_stadiamaps(key = "33221a81-e7d0-443a-8f90-d16e90deb083")
+
+# 5. Fetch the Topographic Basemap
+base_map <- get_stadiamap(
+ bbox = bbox_data,
+ zoom = 9,
+ maptype = "stamen_terrain"
+)
+
+# 6. Generate the Final Plot using the ggplot() structure (FIXES INCOMPATIBILITY)
+ggplot() +
+  # Use geom_raster/geom_sf to draw the base map (FIXES CoordMap error)
+  inset_raster(
+    base_map, 
+    xmin = bbox_data["left"], xmax = bbox_data["right"],
+    ymin = bbox_data["bottom"], ymax = bbox_data["top"]
+  ) +
+  
+ # Layer the dust trap data points
+ geom_point(
+ data = df_plot,
+ aes(x = `Longitude (degrees)`, y = `Latitude (degrees)`,
+ color = `Median DMAR (g/m2/day)`, size = `Median DMAR (g/m2/day)`),
+ inherit.aes = FALSE
+ ) +
+
+  # *** APPLY COORDINATE SYSTEM AND LIMITS (FIXES SCALE CONFLICT) ***
+  # This sets the standard system for ggspatial
+  coord_sf(
+    xlim = c(bbox_data["left"], bbox_data["right"]),
+    ylim = c(bbox_data["bottom"], bbox_data["top"]),
+    crs = st_crs(4326), # Standard WGS84 for Lon/Lat data
+    default = TRUE
+  ) +
+  
+  # *** ADD COMPASS ROSE (ggspatial) ***
+  annotation_north_arrow(
+    location = "tr", 
+    which_north = "true",
+    height = unit(1.5, "cm"),
+    width = unit(1.5, "cm"),
+    style = north_arrow_orienteering(fill = c("white", "black"))
+  ) +
+  
+  # *** ADD SCALE BAR (ggspatial) - Now works due to coord_sf ***
+  annotation_scale(
+    location = "bl", 
+    bar_cols = c("black", "white"),
+    text_cex = 0.8, 
+    unit_category = "metric" 
+  ) +
+
+ # Set Longitude axis breaks every 0.5 degrees
+ scale_x_continuous(
+    breaks = seq(floor(bbox_data["left"] / 0.5) * 0.5, ceiling(bbox_data["right"] / 0.5) * 0.5, by = 0.5),
+    name = "Longitude (degrees)" 
+  ) +
+
+ # Set Latitude axis breaks (ensures compatibility with scale_x_continuous)
+ scale_y_continuous(
+    name = "Latitude (degrees)"
+  ) +
+
+ # Use the 'viridis' continuous color scale (Color Legend)
+ scale_color_viridis_c(
+ name = expression("Median DMAR (" * g/m^2/day * ")"),
+ option = "D"
+ ) +
+
+ # Customize the size scale and SHOW its legend
+ scale_size_continuous(
+ name = expression("Median DMAR (" * g/m^2/day * ")"),
+ range = c(3, 8)
+ ) +
+
+ # Set labels and title
+ labs(
+ title = "Spatial Distribution of Median DMAR on Stamen Terrain Basemap (0.5° Longitude Ticks)"
+ ) +
+
+ # Customize the theme
+ theme_bw() + # Use theme_bw for clean axis lines
+ theme(
+ plot.title = element_text(hjust = 0.5),
+    panel.grid.major = element_line(colour = "gray", linewidth = 0.3) # Add subtle grid lines
+)
+```
+# fuckin map disappeared
+```{r}
+# 1. Install and Load Necessary Packages
+library(tidyverse)
+library(viridis)
+library(ggmap)
+library(sf)
+# library(ggspatial) # Not loaded because it conflicts with ggmap's coordinate system
+
+# 2. Re-create the data frame with correct types
+df_plot <- tibble(
+ `Dust Trap` = c('T01', 'T02', 'T03', 'T05', 'T06', 'T07', 'T08', 'T09', 'T10', 'T11', 'T12', 'T13', 'T14'),
+ `Location Name` = c('Ponderosa Parkway', 'Near Cedar Drive', 'McMillan Mesa', 'Sedona Heritage Museum', 'Babbitt Ranches: next to the corral', "Lomaki Pueblo open field", "O' Neill Crater: northwest flank", 'Marshall Lake', 'Ashurst Lake', 'Arboretum at FLG, meadow', 'Little Colorado River', 'Little Colorado River', 'Soap Creek'),
+ `Latitude (degrees)` = c(35.200540, 35.215269, 35.204049, 34.878209, 35.584455, 35.584152, 35.259830, 35.118315, 35.016173, 35.162290, 35.723432, 35.682017, 36.750963),
+ `Longitude (degrees)` = c(-111.630806, -111.630366, -111.626195, -111.761419, -111.512547, -111.501707, -111.465403, -111.529594, -111.416919, -111.731353, -111.320759, -111.475207, -111.715697),
+ `Elevation (m)` = c(2129, 2156, 2152, 1335, 1661, 1646, 1995, 2190, 2177, 2167, 1282, 1565, 1236),
+ `Median DMAR (g/m2/day)` = c(0.043386, 0.055154, 0.017721, 0.019765, 0.026498, 0.024056, 0.028772, 0.066416, 0.012974, 0.113062, 0.172824, 0.096741, 0.015522)
+)
+
+# 3. Define the Bounding Box (BBOX)
+lat_range <- range(df_plot$`Latitude (degrees)`)
+
+bbox_data <- c(
+left = -112.0 - 0.4,
+ bottom = lat_range[1] - 0.4, 
+ right = -111.0 + 0.4, 
+ top = lat_range[2] + 0.2 
+)
+
+# 4. Set your Stadia Maps API Key
+register_stadiamaps(key = "33221a81-e7d0-443a-8f90-d16e90deb083")
+
+# 5. Fetch the Topographic Basemap using the correct function and style
+base_map <- get_stadiamap(
+ bbox = bbox_data,
+ zoom = 9,
+ maptype = "stamen_terrain"
+)
+
+# 6. Generate the Final Plot (REMOVING CONFLICTING ELEMENTS)
+ggmap(base_map) +
+ # Layer the dust trap data points
+ geom_point(
+ data = df_plot,
+ aes(x = `Longitude (degrees)`, y = `Latitude (degrees)`,
+ color = `Median DMAR (g/m2/day)`, size = `Median DMAR (g/m2/day)`),
+ inherit.aes = FALSE
+ ) +
+
+  # *** NOTE: annotation_north_arrow() and annotation_scale() ARE REMOVED ***
+  # This resolves the final "Don't know how to create scalebar using CoordMap" error.
+
+ # Set Longitude axis breaks every 0.5 degrees
+ scale_x_continuous(
+    breaks = seq(floor(bbox_data["left"] / 0.5) * 0.5, ceiling(bbox_data["right"] / 0.5) * 0.5, by = 0.5),
+    name = "Longitude (degrees)",
+    expand = c(0, 0) 
+  ) +
+
+ # Set Latitude axis breaks (to keep axis limits clean)
+ scale_y_continuous(
+    name = "Latitude (degrees)",
+    expand = c(0, 0)
+  ) +
+
+ # Use the 'viridis' continuous color scale (Color Legend)
+ scale_color_viridis_c(
+ name = expression("Median DMAR (" * g/m^2/day * ")"),
+ option = "D"
+ ) +
+
+ # Customize the size scale and SHOW its legend
+ scale_size_continuous(
+name = expression("Median DMAR (" * g/m^2/day * ")"),
+ range = c(3, 8)
+ ) +
+
+ # Set labels and title
+ labs(
+ title = "Spatial Distribution of Median DMAR on Stamen Terrain Basemap (0.5° Longitude Ticks)"
+ ) +
+
+ # Customize the theme
+ theme(
+    panel.background = element_rect(fill = "white", colour = NA),
+    plot.title = element_text(hjust = 0.5)
+)
+```
+
+# save map #4
+```{r}
+# Saves the last plot displayed in the R session
+ggsave(
+  filename = "DMAR_Stamen_Terrain_Map_4.png",
+  width = 9, 
+  height = 8, 
+  units = "in",
+  dpi = 300 # High resolution for quality output
+)
+```
+
+# Supposed Final map
+```{r}
+# 1. Install and Load Necessary Packages
+library(tidyverse)
+library(viridis)
+library(ggmap)
+library(sf) # Used for geographic operations, often needed by ggmap
+
+# 2. Re-create the data frame with correct types
+df_plot <- tibble(
+ `Dust Trap` = c('T01', 'T02', 'T03', 'T05', 'T06', 'T07', 'T08', 'T09', 'T10', 'T11', 'T12', 'T13', 'T14'),
+ `Location Name` = c('Ponderosa Parkway', 'Near Cedar Drive', 'McMillan Mesa', 'Sedona Heritage Museum', 'Babbitt Ranches: next to the corral', "Lomaki Pueblo open field", "O' Neill Crater: northwest flank", 'Marshall Lake', 'Ashurst Lake', 'Arboretum at FLG, meadow', 'Little Colorado River', 'Little Colorado River', 'Soap Creek'),
+ `Latitude (degrees)` = c(35.200540, 35.215269, 35.204049, 34.878209, 35.584455, 35.584152, 35.259830, 35.118315, 35.016173, 35.162290, 35.723432, 35.682017, 36.750963),
+ `Longitude (degrees)` = c(-111.630806, -111.630366, -111.626195, -111.761419, -111.512547, -111.501707, -111.465403, -111.529594, -111.416919, -111.731353, -111.320759, -111.475207, -111.715697),
+ `Elevation (m)` = c(2129, 2156, 2152, 1335, 1661, 1646, 1995, 2190, 2177, 2167, 1282, 1565, 1236),
+ `Median DMAR (g/m2/day)` = c(0.043386, 0.055154, 0.017721, 0.019765, 0.026498, 0.024056, 0.028772, 0.066416, 0.012974, 0.113062, 0.172824, 0.096741, 0.015522)
+)
+
+# 3. Define the Bounding Box (BBOX)
+lat_range <- range(df_plot$`Latitude (degrees)`)
+
+bbox_data <- c(
+ left = -112.0 - 0.8,
+ bottom = lat_range[1] - 0.4, 
+ right = -111.0 + 0.8, 
+ top = lat_range[2] + 0.4
+)
+
+# 4. Set your Stadia Maps API Key
+register_stadiamaps(key = "33221a81-e7d0-443a-8f90-d16e90deb083")
+
+# 5. Fetch the Topographic Basemap using the correct function and style
+base_map <- get_stadiamap(
+ bbox = bbox_data,
+ zoom = 9,
+ maptype = "stamen_terrain"
+)
+
+# 6. Generate the Final Plot (Without conflicting adornments)
+plot_final <- ggmap(base_map) +
+ # Layer the dust trap data points
+ geom_point(
+ data = df_plot,
+ aes(x = `Longitude (degrees)`, y = `Latitude (degrees)`,
+ color = `Median DMAR (g/m2/day)`, size = `Median DMAR (g/m2/day)`),
+ inherit.aes = FALSE
+ ) +
+
+ # Set Longitude axis breaks every 0.5 degrees
+ scale_x_continuous(
+    breaks = seq(floor(bbox_data["left"] / 0.5) * 0.5, ceiling(bbox_data["right"] / 0.5) * 0.5, by = 0.5),
+    name = "Longitude (degrees)",
+    expand = c(0, 0) 
+  ) +
+
+ # Set Latitude axis breaks (to keep axis limits clean)
+ scale_y_continuous(
+    name = "Latitude (degrees)",
+    expand = c(0, 0)
+  ) +
+
+ # Use the 'viridis' continuous color scale (Color Legend)
+ scale_color_viridis_c(
+ name = expression("Median DMAR (" * g/m^2/day * ")"),
+ option = "D"
+ ) +
+
+ # Customize the size scale and SHOW its legend
+ scale_size_continuous(
+ name = expression("Median DMAR (" * g/m^2/day * ")"),
+range = c(3, 8)
+ ) +
+
+ # Set labels and title
+ labs(
+ title = "Spatial Distribution of Median DMAR on Stamen Terrain Basemap (0.5° Longitude Ticks)"
+ ) +
+
+ # Customize the theme
+ theme(
+    panel.background = element_rect(fill = "white", colour = NA),
+    plot.title = element_text(hjust = 0.5)
+ )
+
+# Save the final plot
+ggsave(
+ filename = "DMAR_Stamen_Terrain_Map_Final.png",
+  plot = plot_final,
+ width = 9,
+ height = 8,
+ units = "in",
+dpi = 300 
+)
+```
+
+
+
+
+
+

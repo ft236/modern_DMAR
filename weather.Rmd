@@ -1,0 +1,1142 @@
+---
+title: "Weather"
+output: html_document
+date: "2025-10-18"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+## R Markdown
+
+This is an R Markdown document. Markdown is a simple formatting syntax for authoring HTML, PDF, and MS Word documents. For more details on using R Markdown see <http://rmarkdown.rstudio.com>.
+
+When you click the **Knit** button a document will be generated that includes both content as well as the output of any embedded R code chunks within the document. You can embed an R code chunk like this:
+
+# Monthly Mean Temperature in FLG and Wupatki
+```{r}
+library(ggplot2)
+library(readr)
+
+wx <- read_csv("FLG_region_Wx_MonthlyAve.csv")
+wx$Date <- as.Date(paste0(wx$Date, "-01"))
+
+ggplot(wx, aes(x = Date)) +
+  geom_line(aes(y = `Mean Temperature (oC) - Wupatki`, color = "Wupatki"), size = 1.2) +
+  geom_line(aes(y = `Mean Temperature (oC) - FLG`, color = "Flagstaff"), size = 1.2) +
+  labs(title = "Monthly Mean Temperature (°C)",
+       x = "Date", y = "Temperature (°C)", color = "Site") +
+  theme_minimal(base_size = 14)
+
+```
+#Monthly Precipitation (mm) in FLG and Wupatki
+```{r}
+ggplot(wx, aes(x = Date)) +
+  geom_col(aes(y = `Precipitation (mm) - FLG`, fill = "Flagstaff"), position = "dodge") +
+  geom_col(aes(y = `Precipitation (mm) - Wupatki`, fill = "Wupatki"), position = "dodge") +
+  labs(title = "Monthly Precipitation (mm)",
+       x = "Date", y = "Precipitation (mm)", fill = "Site") +
+  theme_minimal(base_size = 14)
+
+```
+
+# Wind speed
+```{r}
+library(tidyr)
+
+wx_long <- wx %>%
+  select(Date, `Wind Speed (m/s) - FLG`, `Gust (m/s) - FLG`) %>%
+  pivot_longer(-Date, names_to = "Variable", values_to = "Value")
+
+ggplot(wx_long, aes(x = as.Date(paste0(Date, "-01")), y = Value, color = Variable)) +
+  geom_line(size = 1.2) +
+  labs(title = "Flagstaff: Wind Speed and Gusts",
+       x = "Date", y = "Speed (m/s)", color = "") +
+  theme_minimal(base_size = 14)
+
+```
+
+# Wind direction
+```{r}
+library(ggplot2)
+library(readr)
+library(dplyr)
+
+wx <- read_csv("FLG_region_Wx_MonthlyAve.csv")
+
+# Clean and prepare
+wx <- wx %>%
+  mutate(Date = as.Date(paste0(Date, "-01")),
+         WindDir = `Wind Direction (degrees) - FLG`)
+
+# Create binned wind directions for plotting (e.g., 30° bins)
+wx$WindDir_bin <- cut(wx$WindDir, breaks = seq(0, 360, by = 30), include.lowest = TRUE)
+
+# Count frequency per bin
+wind_freq <- wx %>%
+  group_by(WindDir_bin) %>%
+  summarise(Frequency = n(),
+            Mid = as.numeric(sub("\\((.+),.*", "\\1", WindDir_bin)) + 15)  # midpoints for plotting
+
+# Polar (circular) bar plot
+ggplot(wind_freq, aes(x = Mid, y = Frequency)) +
+  geom_col(fill = "skyblue", color = "white", width = 25) +
+  coord_polar(start = -pi/12, direction = 1) +   # start near north (0°)
+  scale_x_continuous(limits = c(0, 360), breaks = seq(0, 330, by = 30)) +
+  labs(title = "Flagstaff: Wind Direction Frequency",
+       x = "Wind Direction (°)", y = "Count") +
+  theme_minimal(base_size = 14)
+
+
+```
+
+```{r}
+ggplot(wx, aes(x = `Mean Temperature (oC) - FLG`, y = `Precipitation (mm) - FLG`)) +
+  geom_point(color = "darkblue", size = 3) +
+  geom_smooth(method = "lm", se = TRUE, color = "red") +
+  labs(title = "Flagstaff: Temperature vs. Precipitation",
+       x = "Temperature (°C)", y = "Precipitation (mm)") +
+  theme_minimal(base_size = 14)
+
+```
+
+
+
+# Monthly Mean Temperature at the SEGA sites:
+# Arboretum (Meadow), Black Point, LCR, Soap Creek
+```{r}
+library(ggplot2)
+library(readr)
+
+wx <- read_csv("FLG_region_Wx_MonthlyAve.csv")
+wx$Date <- as.Date(paste0(wx$Date, "-01"))
+
+ggplot(wx, aes(x = Date)) +
+  geom_line(aes(y = `Mean Temperature (oC) - Wupatki`, color = "Wupatki"), size = 1.2) +
+  geom_line(aes(y = `Mean Temperature (oC) - FLG`, color = "Flagstaff"), size = 1.2) +
+  labs(title = "Monthly Mean Temperature (°C)",
+       x = "Date", y = "Temperature (°C)", color = "Site") +
+  theme_minimal(base_size = 14)
+
+```
+
+
+# Streamflow LCR (USGS) and Soil Moisture (SEGA-LCR)
+
+```{r}
+# Install necessary packages if you don't have them
+# install.packages("ggplot2")
+# install.packages("dplyr")
+# install.packages("readr")
+# install.packages("lubridate")
+# install.packages("scales")
+
+library(ggplot2)
+library(dplyr)
+library(readr)
+library(lubridate)
+library(scales)
+
+# --- 1. Load and Prepare Data ---
+
+# Load USGS Discharge Data
+discharge_df <- read_csv("usgs_lcr_discharge_metric.csv") %>%
+  # Use the 'time' column
+  mutate(Date = as.Date(time)) %>%
+  # Use the 'value_m3s' column
+  rename(discharge_m3s = value_m3s) %>%
+  filter(discharge_m3s > 0) # Filter out zero values for log scale
+
+# Load Little CO River Soil Data
+soil_df <- read_csv("littleColoradoRiverDaily.csv", na = "NULL") %>%
+  mutate(Date = as.Date(TmStamp)) %>%
+  # Select and clean soil moisture columns
+  select(Date, VW30_Avg, VW60_Avg) %>%
+  
+  # *** THIS LINE IS NOW CORRECTED ***
+  filter(!is.na(VW30_Avg) | !is.na(VW60_Avg)) # Use VW60_Avg
+
+# --- 2. Determine Scaling Factor for Dual Axis ---
+
+# Set the desired max for the soil axis (VW)
+max_vw <- 1.1 
+# Find the max of the discharge data
+max_discharge <- max(discharge_df$discharge_m3s, na.rm = TRUE)
+
+# Calculate the scaling factor
+scale_factor <- max_discharge / max_vw
+
+# --- 3. Create the Plot ---
+
+ggplot() +
+  
+  # Plot 1: River Discharge (as a blue line)
+  geom_line(
+    data = discharge_df, 
+    aes(x = Date, y = discharge_m3s, color = "Discharge (m³/s)"),
+    alpha = 0.7
+  ) +
+  
+  # Plot 2: Soil VW 30cm (as red points)
+  geom_point(
+    data = soil_df, 
+    aes(x = Date, y = VW30_Avg * scale_factor, color = "Soil VW 30cm"), 
+    size = 3, 
+    na.rm = TRUE
+  ) +
+  
+  # Plot 3: Soil VW 60cm (as green points)
+  geom_point(
+    data = soil_df, 
+    aes(x = Date, y = VW60_Avg * scale_factor, color = "Soil VW 60cm"),
+    size = 2,
+    alpha = 0.5,
+    na.rm = TRUE
+  ) +
+  
+  # --- 4. Define Axes and Scales ---
+  
+  # Define the primary (left) Y-axis as a log scale
+  scale_y_log10(
+    name = "River Discharge (m³/s) (log scale)",
+    breaks = 10^(-3:3), 
+    labels = trans_format("log10", math_format(10^.x)),
+    
+    # Define the secondary (right) Y-axis
+    sec.axis = sec_axis(
+      transform = ~ . / scale_factor, 
+      name = "Soil Volumetric Water (VW)",
+      breaks = seq(0, 1, by = 0.2)
+    )
+  ) +
+  
+  # Format the X-axis for dates
+  scale_x_date(
+    date_breaks = "4 months",
+    date_labels = "%Y-%b",
+    expand = c(0.01, 0.01) # Reduce padding at the ends
+  ) +
+  
+  # Manually define the colors
+  scale_color_manual(
+    name = "Metric",
+    values = c(
+      "Discharge (m³/s)" = "blue",
+      "Soil VW 30cm" = "red",
+      "Soil VW 60cm" = "green"
+    )
+  ) +
+  
+  # --- 5. Add Labels and Theme ---
+  labs(
+    title = "LCR River Discharge vs. Flood Plain Soil Moisture (2023-2025)",
+    x = "Date",
+    y = "" 
+  ) +
+  theme_minimal() +
+  theme(
+    axis.text.x = element_text(angle = 45, hjust = 1),
+    legend.position = "top"
+  )
+
+# --- 6. Save the Plot ---
+ggsave("lcr_discharge_vs_soil_moisture_R_corrected.png", width = 15, height = 7)
+print("Plot saved as 'lcr_discharge_vs_soil_moisture_R_corrected.png'")
+```
+# fixed i hope 2
+```{r}
+# Install necessary packages if you don't have them
+# install.packages("ggplot2")
+# install.packages("dplyr")
+# install.packages("readr")
+# install.packages("lubridate")
+# install.packages("scales")
+
+library(ggplot2)
+library(dplyr)
+library(readr)
+library(lubridate)
+library(scales)
+
+# --- 1. Load and Prepare Data ---
+
+# Define the common date range for filtering
+start_date <- as.Date("2023-01-01")
+end_date <- as.Date("2025-08-31")
+
+# Load USGS Discharge Data
+discharge_df <- read_csv("usgs_lcr_discharge_metric.csv") %>%
+  mutate(Date = as.Date(time)) %>%
+  rename(discharge_m3s = value_m3s) %>%
+  filter(discharge_m3s > 0) %>% # Filter out zero values for log scale
+  # Apply the common date range filter
+  filter(Date >= start_date & Date <= end_date)
+
+# Load Little CO River Soil Data
+soil_df <- read_csv("littleColoradoRiverDaily.csv", na = "NULL") %>%
+  mutate(Date = as.Date(TmStamp)) %>%
+  # Select and clean soil moisture columns
+  select(Date, VW30_Avg, VW60_Avg) %>%
+  # Filter for rows that have at least one valid reading
+  # (Corrected this line in the previous iteration)
+  filter(!is.na(VW30_Avg) | !is.na(VW60_Avg)) %>%
+  # *** NEW CORRECTION: Apply the common date range filter to soil data ***
+  filter(Date >= start_date & Date <= end_date)
+
+
+# --- 2. Determine Scaling Factor for Dual Axis ---
+
+max_vw <- 1.1 
+max_discharge <- max(discharge_df$discharge_m3s, na.rm = TRUE)
+scale_factor <- max_discharge / max_vw
+
+# --- 3. Create the Plot ---
+
+ggplot() +
+  
+  geom_line(
+    data = discharge_df, 
+    aes(x = Date, y = discharge_m3s, color = "Discharge (m³/s)"),
+    alpha = 0.7
+  ) +
+  
+  geom_point(
+    data = soil_df, 
+    aes(x = Date, y = VW30_Avg * scale_factor, color = "Soil VW 30cm"), 
+    size = 3, 
+    na.rm = TRUE
+  ) +
+  
+  geom_point(
+    data = soil_df, 
+    aes(x = Date, y = VW60_Avg * scale_factor, color = "Soil VW 60cm"),
+    size = 2,
+    alpha = 0.5,
+    na.rm = TRUE
+  ) +
+  
+  # --- 4. Define Axes and Scales ---
+  
+  scale_y_log10(
+    name = "River Discharge (m³/s) (log scale)",
+    breaks = 10^(-3:3), 
+    labels = trans_format("log10", math_format(10^.x)),
+    
+    sec.axis = sec_axis(
+      transform = ~ . / scale_factor, 
+      name = "Soil Volumetric Water (VW)",
+      breaks = seq(0, 1, by = 0.2)
+    )
+  ) +
+  
+  scale_x_date(
+    date_breaks = "4 months",
+    date_labels = "%Y-%b",
+    expand = c(0.01, 0.01)
+  ) +
+  
+  scale_color_manual(
+    name = "Metric",
+    values = c(
+      "Discharge (m³/s)" = "blue",
+      "Soil VW 30cm" = "red",
+      "Soil VW 60cm" = "green"
+    )
+  ) +
+  
+  # --- 5. Add Labels and Theme ---
+  labs(
+    title = "LCR River Discharge vs. Flood Plain Soil Moisture (2023-2025)",
+    x = "Date",
+    y = "" 
+  ) +
+  theme_minimal() +
+  theme(
+    axis.text.x = element_text(angle = 45, hjust = 1),
+    legend.position = "top"
+  )
+
+# --- 6. Save the Plot ---
+ggsave("lcr_discharge_vs_soil_moisture_R_fully_corrected.png", width = 15, height = 7)
+# print("Plot saved as 'lcr_discharge_vs_soil_moisture_R_fully_corrected.png'")
+```
+# Another streamflow and soil moisture plot
+```{r}
+# Install necessary packages if you don't have them
+# install.packages("ggplot2")
+# install.packages("dplyr")
+# install.packages("readr")
+# install.packages("lubridate")
+# install.packages("scales")
+
+library(ggplot2)
+library(dplyr)
+library(readr)
+library(lubridate)
+library(scales)
+
+# --- 1. Load and Prepare Data ---
+
+# Define the common date range for filtering
+start_date <- as.Date("2023-01-01")
+end_date <- as.Date("2025-08-31")
+
+# Load USGS Discharge Data
+discharge_df <- read_csv("usgs_lcr_discharge_metric.csv") %>%
+  mutate(Date = as.Date(time)) %>%
+  rename(discharge_m3s = value_m3s) %>%
+  filter(discharge_m3s > 0) %>% 
+  filter(Date >= start_date & Date <= end_date)
+
+# Load Little CO River Soil Data
+soil_df <- read_csv("littleColoradoRiverDaily.csv", na = "NULL") %>%
+  mutate(Date = as.Date(TmStamp)) %>%
+  select(Date, VW30_Avg, VW60_Avg) %>%
+  filter(!is.na(VW30_Avg) | !is.na(VW60_Avg)) %>%
+  filter(Date >= start_date & Date <= end_date)
+
+
+# --- 2. Determine Scaling Factor for Dual Axis ---
+
+max_vw <- 1.1 
+max_discharge <- max(discharge_df$discharge_m3s, na.rm = TRUE)
+scale_factor <- max_discharge / max_vw
+
+# --- 3. Create the Plot ---
+
+ggplot() +
+  
+  # Plot 1: River Discharge (as a blue line)
+  geom_line(
+    data = discharge_df, 
+    aes(x = Date, y = discharge_m3s, color = "Discharge (m³/s)"),
+    alpha = 0.7 # Matched to Python alpha
+  ) +
+  
+  # Plot 2: Soil VW 30cm (as red points)
+  # Plot in a separate layer to control style
+  geom_point(
+    data = soil_df, 
+    aes(x = Date, y = VW30_Avg * scale_factor, fill = "Soil VW 30cm"), 
+    shape = 21, # Shape 21 is a circle with a border
+    color = "black", # The border color
+    # *** CORRECTION: Increased size ***
+    size = 4,   # Visually closer to s=100
+    stroke = 0.5, # Outline thickness
+    na.rm = TRUE
+  ) +
+  
+  # Plot 3: Soil VW 60cm (as green points)
+  # Plot in a separate layer to control style
+  geom_point(
+    data = soil_df, 
+    aes(x = Date, y = VW60_Avg * scale_factor, color = "Soil VW 60cm"),
+    # *** CORRECTION: Increased size ***
+    size = 3,   # Visually closer to s=50
+    alpha = 0.5, # Matched to Python alpha
+    na.rm = TRUE
+  ) +
+  
+  # --- 4. Define Axes and Scales ---
+  
+  scale_y_log10(
+    name = "River Discharge (m³/s) (log scale)",
+    breaks = 10^(-3:3), 
+    labels = trans_format("log10", math_format(10^.x)),
+    
+    sec.axis = sec_axis(
+      transform = ~ . / scale_factor, 
+      name = "Soil Volumetric Water (VW)",
+      breaks = seq(0, 1, by = 0.2)
+    )
+  ) +
+  
+  # Format the X-axis for dates
+  scale_x_date(
+    # *** CORRECTION: Changed to 3 months ***
+    date_breaks = "3 months", # Matches Python plot's quarterly ticks
+    date_labels = "%Y-%b",
+    expand = c(0.01, 0.01)
+  ) +
+  
+  # --- 5. Manual Color/Fill Scales for Legend ---
+  # This makes sure all items appear in the legend correctly
+  
+  scale_color_manual(
+    name = "Metric",
+    values = c(
+      "Discharge (m³/s)" = "blue",
+      "Soil VW 60cm" = "green"
+    )
+  ) +
+  
+  scale_fill_manual(
+    name = "Metric",
+    values = c(
+      "Soil VW 30cm" = "red"
+    )
+  ) +
+
+  # --- 6. Add Labels and Theme ---
+  labs(
+    title = "LCR River Discharge vs. Flood Plain Soil Moisture (2023-2025)",
+    x = "Date",
+    y = "" 
+  ) +
+  theme_minimal() +
+  theme(
+    axis.text.x = element_text(angle = 45, hjust = 1),
+    legend.position = "top",
+    # Combine the legends for fill and color
+    legend.box = "horizontal"
+  ) +
+  # This guide merges the 3 legend items into one
+  guides(
+    color = guide_legend(title = "Metric"),
+    fill = guide_legend(title = "Metric")
+  )
+
+# --- 7. Save the Plot ---
+ggsave("lcr_discharge_vs_soil_moisture_R_final.png", width = 15, height = 7)
+# print("Plot saved as 'lcr_discharge_vs_soil_moisture_R_final.png'")
+```
+
+# fix 4
+```{r}
+# Install necessary packages if you don't have them
+# install.packages("ggplot2")
+# install.packages("dplyr")
+# install.packages("readr")
+# install.packages("lubridate")
+# install.packages("scales")
+
+library(ggplot2)
+library(dplyr)
+library(readr)
+library(lubridate)
+library(scales)
+
+# --- 1. Load and Prepare Data ---
+
+# Define the common date range for filtering
+start_date <- as.Date("2023-01-01")
+end_date <- as.Date("2025-08-31")
+
+# Load USGS Discharge Data
+discharge_df <- read_csv("usgs_lcr_discharge_metric.csv") %>%
+  mutate(Date = as.Date(time)) %>%
+  rename(discharge_m3s = value_m3s) %>%
+  filter(discharge_m3s > 0) %>% 
+  filter(Date >= start_date & Date <= end_date)
+
+# Load Little CO River Soil Data
+soil_df <- read_csv("littleColoradoRiverDaily.csv", na = "NULL") %>%
+  mutate(Date = as.Date(TmStamp)) %>%
+  select(Date, VW30_Avg, VW60_Avg) %>%
+  filter(!is.na(VW30_Avg) | !is.na(VW60_Avg)) %>%
+  filter(Date >= start_date & Date <= end_date)
+
+
+# --- 2. Determine Scaling Factor for Dual Axis ---
+
+max_vw <- 1.1 
+max_discharge <- max(discharge_df$discharge_m3s, na.rm = TRUE)
+scale_factor <- max_discharge / max_vw
+
+# --- 3. Create the Plot ---
+
+ggplot() +
+  
+  # Plot 1: River Discharge (as a blue line)
+  geom_line(
+    data = discharge_df, 
+    aes(x = Date, y = discharge_m3s, color = "Discharge (m³/s)"),
+    alpha = 0.7 # Matched to Python alpha
+  ) +
+  
+  # Plot 2: Soil VW 30cm (as red points)
+  geom_point(
+    data = soil_df, 
+    aes(x = Date, y = VW30_Avg * scale_factor, fill = "Soil VW 30cm"), 
+    shape = 21, # Shape 21 is a circle with a border
+    color = "black", # The border color
+    # *** AESTHETIC FIX: Increased size ***
+    size = 4,   # Visually closer to Python plot's red dots
+    stroke = 0.5, # Outline thickness
+    na.rm = TRUE
+  ) +
+  
+  # Plot 3: Soil VW 60cm (as green points)
+  geom_point(
+    data = soil_df, 
+    aes(x = Date, y = VW60_Avg * scale_factor, color = "Soil VW 60cm"),
+    # *** AESTHETIC FIX: Increased size ***
+    size = 3,   # Visually closer to Python plot's green dots
+    alpha = 0.5, # Matched to Python alpha
+    na.rm = TRUE
+  ) +
+  
+  # --- 4. Define Axes and Scales ---
+  
+  scale_y_log10(
+    name = "River Discharge (m³/s) (log scale)",
+    breaks = 10^(-3:3), 
+    labels = trans_format("log10", math_format(10^.x)),
+    
+    sec.axis = sec_axis(
+      transform = ~ . / scale_factor, 
+      name = "Soil Volumetric Water (VW)",
+      breaks = seq(0, 1, by = 0.2)
+    )
+  ) +
+  
+  # Format the X-axis for dates
+  scale_x_date(
+    # *** AESTHETIC FIX: Changed to 3 months ***
+    date_breaks = "3 months", # Matches Python plot's quarterly ticks
+    date_labels = "%Y-%b",
+    expand = c(0.01, 0.01)
+  ) +
+  
+  # --- 5. Manual Color/Fill Scales for Legend ---
+  
+  scale_color_manual(
+    name = "Metric",
+    values = c(
+      "Discharge (m³/s)" = "blue",
+      "Soil VW 60cm" = "green"
+    )
+  ) +
+  
+  scale_fill_manual(
+    name = "Metric",
+    values = c(
+      "Soil VW 30cm" = "red"
+    )
+  ) +
+
+  # --- 6. Add Labels and Theme ---
+  labs(
+    title = "LCR River Discharge vs. Flood Plain Soil Moisture (2023-2025)",
+    x = "Date",
+    y = "" 
+  ) +
+  theme_minimal() +
+  theme(
+    axis.text.x = element_text(angle = 45, hjust = 1),
+    legend.position = "top",
+    legend.box = "horizontal"
+  ) +
+  guides(
+    color = guide_legend(title = "Metric"),
+    fill = guide_legend(title = "Metric")
+  )
+
+# --- 7. Save the Plot ---
+ggsave("lcr_discharge_vs_soil_moisture_R_4.png", width = 15, height = 7)
+# print("Plot saved as 'lcr_discharge_vs_soil_moisture_R_4.png'")
+```
+
+
+# wind and DMAR
+```{r}
+# --- 0. Load Libraries ---
+# install.packages("ggplot2")
+# install.packages("dplyr")
+# install.packages("readr")
+# install.packages("lubridate")
+# install.packages("scales")
+
+library(ggplot2)
+library(dplyr)
+library(readr)
+library(lubridate)
+library(scales)
+
+# --- 1. Load and Process DMAR Data ---
+print("--- Loading and Processing DMAR Data ---")
+
+dmar_data_full <- read_csv("Dust masses clean.csv") %>%
+  # Filter for only the traps we need
+  filter(`Dust Trap` %in% c('T06', 'T07', 'T11', 'T12', 'T13', 'T14')) %>%
+  
+  # Create End_Date from Sample ID (e.g., T06230509 -> 230509)
+  mutate(
+    date_str = substr(`Sample ID`, 4, 9),
+    End_Date = as.Date(date_str, format = "%y%m%d")
+  ) %>%
+  
+  # Ensure columns are numeric
+  mutate(
+    `Sampling interval (days)` = as.numeric(`Sampling interval (days)`),
+    DMAR_col = as.numeric(`Accumulation Rate (g/m2/day)`)
+  ) %>%
+  
+  # Calculate Start_Date
+  filter(!is.na(End_Date) & !is.na(`Sampling interval (days)`)) %>%
+  mutate(Start_Date = End_Date - lubridate::ddays(`Sampling interval (days)`)) %>%
+  
+  # Select the final clean data
+  select(`Dust Trap`, Start_Date, End_Date, DMAR_col, `Sampling interval (days)`) %>%
+  na.omit()
+
+print("DMAR data processed successfully.")
+print(head(dmar_data_full))
+
+# --- 2. Load and Process All Wind Data ---
+print("--- Loading and Processing All Wind Data Files ---")
+
+# Create a list to hold the cleaned wind data for each site
+all_wind_data <- list()
+
+tryCatch({
+  # Load Arboretum
+  all_wind_data[["Arboretum"]] <- read_csv("ArboretumMeadowDaily.csv", na = "NULL") %>%
+    mutate(Date = as.Date(TmStamp, format = "%Y-%m-%d")) %>%
+    select(Date, wind_speed = WS_ms_10m_S_WVT) %>%
+    mutate(wind_speed = as.numeric(wind_speed)) %>%
+    na.omit()
+
+  # Load Black Point
+  all_wind_data[["BlackPoint"]] <- read_csv("BlackPointDaily.csv", na = "NULL") %>%
+    mutate(Date = as.Date(TmStamp, format = "%Y-%m-%d")) %>%
+    select(Date, wind_speed = WS_ms_S_WVT) %>%
+    mutate(wind_speed = as.numeric(wind_speed)) %>%
+    na.omit()
+
+  # Load Little CO River
+  all_wind_data[["LittleCO"]] <- read_csv("littleColoradoRiverDaily.csv", na = "NULL") %>%
+    mutate(Date = as.Date(TmStamp, format = "%Y-%m-%d")) %>%
+    select(Date, wind_speed = WS_ms_S_WVT) %>%
+    mutate(wind_speed = as.numeric(wind_speed)) %>%
+    na.omit()
+
+  # Load Soap Creek
+  all_wind_data[["SoapCreek"]] <- read_csv("soapCreekDaily.csv", na = "NULL") %>%
+    mutate(Date = as.Date(TmStamp, format = "%Y-%m-%d")) %>%
+    select(Date, wind_speed = WS_ms_S_WVT) %>%
+    mutate(wind_speed = as.numeric(wind_speed)) %>%
+    na.omit()
+    
+  print("All wind data files loaded and processed.")
+}, error = function(e) {
+  stop(paste("Error loading wind data:", e$message))
+})
+
+# --- 3. Define Mappings for Plotting ---
+
+# Map Trap ID to its friendly Site Name
+trap_site_name_map <- list(
+  'T06' = "Babbitt",
+  'T07' = "Lomaki",
+  'T11' = "Arboretum",
+  'T12' = "Little CO River",
+  'T13' = "Black Point",
+  'T14' = "Soap Creek"
+)
+
+# Map Trap ID to its corresponding wind data (from the list above)
+trap_wind_map <- list(
+  'T06' = "BlackPoint",
+  'T07' = "BlackPoint",
+  'T11' = "Arboretum",
+  'T12' = "LittleCO",
+  'T13' = "BlackPoint",
+  'T14' = "SoapCreek"
+)
+
+# List of traps to loop through
+traps_to_plot <- c('T06', 'T07', 'T11', 'T12', 'T13', 'T14')
+
+print("--- Starting to Generate Plots ---")
+
+# --- 4. Loop and Generate Each Plot ---
+
+for (trap_id in traps_to_plot) {
+  
+  site_name <- trap_site_name_map[[trap_id]]
+  wind_key <- trap_wind_map[[trap_id]]
+  
+  print(paste("Generating plot for:", trap_id, "(", site_name, ") using", wind_key, "wind data..."))
+  
+  # Get DMAR data for this trap
+  dmar_subset <- dmar_data_full %>%
+    filter(`Dust Trap` == trap_id)
+  
+  # Get wind data for this trap
+  wind_data_full <- all_wind_data[[wind_key]]
+  
+  if (nrow(dmar_subset) == 0) {
+    print(paste("No DMAR data found for", trap_id, "- SKIPPING"))
+    next
+  }
+  
+  # Filter wind data to the plot range
+  min_date <- min(dmar_subset$Start_Date) - ddays(7)
+  max_date <- max(dmar_subset$End_Date) + ddays(7)
+  
+  wind_subset <- wind_data_full %>%
+    filter(Date >= min_date & Date <= max_date)
+  
+  # --- Calculate Scale Factor for Dual Axis ---
+  max_dmar <- max(dmar_subset$DMAR_col, 0, na.rm = TRUE)
+  max_wind <- max(wind_subset$wind_speed, 0, na.rm = TRUE)
+  
+  # Handle cases where max is 0 to avoid dividing by zero
+  if (max_wind == 0 | max_dmar == 0) {
+    scale_factor <- 1
+  } else {
+    # Scale factor to make the top of wind graph match top of DMAR graph
+    scale_factor <- max_dmar / max_wind 
+  }
+  
+  # --- Create the Plot ---
+  
+  plot_title <- paste("DMAR vs. Daily Wind Speed -", trap_id, "(", site_name, ")")
+  # Use wind_key in subtitle to be clear about the source
+  plot_subtitle <- paste("Wind data source:", wind_key, "Daily.csv")
+  
+  g <- ggplot() +
+    
+    # Plot 1: DMAR Bars (using geom_rect for exact date ranges)
+    geom_rect(
+      data = dmar_subset,
+      aes(
+        xmin = Start_Date,
+        xmax = End_Date,
+        ymin = 0,
+        ymax = DMAR_col,
+        fill = "DMAR (g/m²/day)"
+      ),
+      alpha = 0.5
+    ) +
+    
+    # Plot 2: Wind Speed Line (scaled to DMAR axis)
+    geom_line(
+      data = wind_subset,
+      aes(
+        x = Date,
+        y = wind_speed * scale_factor,
+        color = "Avg. Wind Speed (m/s)"
+      ),
+      alpha = 0.8,
+      linewidth = 0.8
+    ) +
+    
+    # --- Scales and Axes ---
+    
+    # Primary (Left) Y-Axis for DMAR
+    scale_y_continuous(
+      name = "DMAR (g/m²/day)",
+      
+      # Secondary (Right) Y-Axis for Wind
+      sec.axis = sec_axis(
+        # Undo the scaling factor
+        transform = ~ . / scale_factor,
+        name = "Avg. Wind Speed (m/s)"
+      )
+    ) +
+    
+    # X-Axis
+    scale_x_date(
+      name = "Date",
+      date_breaks = "2 months",
+      date_labels = "%Y-%b",
+      limits = c(min_date, max_date)
+    ) +
+    
+    # --- Labels and Theme ---
+    
+    labs(
+      title = plot_title,
+      subtitle = plot_subtitle
+    ) +
+    
+    # Manually define colors and legend title
+    scale_fill_manual(
+      name = "Metric",
+      values = c("DMAR (g/m²/day)" = "blue")
+    ) +
+    scale_color_manual(
+      name = "Metric",
+      values = c("Avg. Wind Speed (m/s)" = "red")
+    ) +
+    
+    theme_minimal() +
+    theme(
+      axis.text.x = element_text(angle = 45, hjust = 1),
+      legend.position = "top"
+    )
+  
+  # --- Save the Plot ---
+  
+  filename <- paste0("dmar_wind_", trap_id, "_", gsub(" ", "_", site_name), ".png")
+  ggsave(filename, plot = g, width = 12, height = 6)
+  print(paste("Successfully saved plot to:", filename))
+}
+
+print("--- All plots generated. ---")
+```
+# above is missing wind data from Arboretum 
+
+# below is the fix
+```{r}
+# --- 0. Load Libraries ---
+# install.packages("ggplot2")
+# install.packages("dplyr")
+# install.packages("readr")
+# install.packages("lubridate")
+# install.packages("scales")
+
+library(ggplot2)
+library(dplyr)
+library(readr)
+library(lubridate)
+library(scales)
+
+# --- 1. Load and Process DMAR Data ---
+print("--- Loading and Processing DMAR Data ---")
+
+dmar_data_full <- read_csv("Dust masses clean.csv") %>%
+  # Filter for only the traps we need
+  filter(`Dust Trap` %in% c('T06', 'T07', 'T11', 'T12', 'T13', 'T14')) %>%
+  
+  # Create End_Date from Sample ID (e.g., T06230509 -> 230509)
+  mutate(
+    date_str = substr(`Sample ID`, 4, 9),
+    End_Date = as.Date(date_str, format = "%y%m%d")
+  ) %>%
+  
+  # Ensure columns are numeric
+  mutate(
+    `Sampling interval (days)` = as.numeric(`Sampling interval (days)`),
+    DMAR_col = as.numeric(`Accumulation Rate (g/m2/day)`)
+  ) %>%
+  
+  # Calculate Start_Date
+  filter(!is.na(End_Date) & !is.na(`Sampling interval (days)`)) %>%
+  mutate(Start_Date = End_Date - lubridate::ddays(`Sampling interval (days)`)) %>%
+  
+  # Select the final clean data
+  select(`Dust Trap`, Start_Date, End_Date, DMAR_col, `Sampling interval (days)`) %>%
+  na.omit()
+
+print("DMAR data processed successfully.")
+
+# --- 2. Load and Process All Wind Data ---
+print("--- Loading and Processing All Wind Data Files ---")
+
+# Create a list to hold the cleaned wind data for each site
+all_wind_data <- list()
+
+tryCatch({
+  # Load Arboretum
+  all_wind_data[["Arboretum"]] <- read_csv("ArboretumMeadowDaily.csv", na = "NULL") %>%
+    # *** CORRECTION HERE: Removed restrictive format string ***
+    mutate(Date = as.Date(TmStamp)) %>%
+    select(Date, wind_speed = WS_ms_10m_S_WVT) %>%
+    mutate(wind_speed = as.numeric(wind_speed)) %>%
+    na.omit()
+
+  # Load Black Point
+  all_wind_data[["BlackPoint"]] <- read_csv("BlackPointDaily.csv", na = "NULL") %>%
+    # *** CORRECTION HERE: Removed restrictive format string ***
+    mutate(Date = as.Date(TmStamp)) %>%
+    select(Date, wind_speed = WS_ms_S_WVT) %>%
+    mutate(wind_speed = as.numeric(wind_speed)) %>%
+    na.omit()
+
+  # Load Little CO River
+  all_wind_data[["LittleCO"]] <- read_csv("littleColoradoRiverDaily.csv", na = "NULL") %>%
+    # *** CORRECTION HERE: Removed restrictive format string ***
+    mutate(Date = as.Date(TmStamp)) %>%
+    select(Date, wind_speed = WS_ms_S_WVT) %>%
+    mutate(wind_speed = as.numeric(wind_speed)) %>%
+    na.omit()
+
+  # Load Soap Creek
+  all_wind_data[["SoapCreek"]] <- read_csv("soapCreekDaily.csv", na = "NULL") %>%
+    # *** CORRECTION HERE: Removed restrictive format string ***
+    mutate(Date = as.Date(TmStamp)) %>%
+    select(Date, wind_speed = WS_ms_S_WVT) %>%
+    mutate(wind_speed = as.numeric(wind_speed)) %>%
+    na.omit()
+    
+  print("All wind data files loaded and processed.")
+}, error = function(e) {
+  stop(paste("Error loading wind data:", e$message))
+})
+
+# --- 3. Define Mappings for Plotting ---
+
+# Map Trap ID to its friendly Site Name
+trap_site_name_map <- list(
+  'T06' = "Babbitt",
+  'T07' = "Lomaki",
+  'T11' = "Arboretum",
+  'T12' = "Little CO River",
+  'T13' = "Black Point",
+  'T14' = "Soap Creek"
+)
+
+# Map Trap ID to its corresponding wind data (from the list above)
+trap_wind_map <- list(
+  'T06' = "BlackPoint",
+  'T07' = "BlackPoint",
+  'T11' = "Arboretum",
+  'T12' = "LittleCO",
+  'T13' = "BlackPoint",
+  'T14' = "SoapCreek"
+)
+
+# List of traps to loop through
+traps_to_plot <- c('T06', 'T07', 'T11', 'T12', 'T13', 'T14')
+
+print("--- Starting to Generate Plots ---")
+
+# --- 4. Loop and Generate Each Plot ---
+
+for (trap_id in traps_to_plot) {
+  
+  site_name <- trap_site_name_map[[trap_id]]
+  wind_key <- trap_wind_map[[trap_id]]
+  
+  print(paste("Generating plot for:", trap_id, "(", site_name, ") using", wind_key, "wind data..."))
+  
+  # Get DMAR data for this trap
+  dmar_subset <- dmar_data_full %>%
+    filter(`Dust Trap` == trap_id)
+  
+  # Get wind data for this trap
+  wind_data_full <- all_wind_data[[wind_key]]
+  
+  if (nrow(dmar_subset) == 0) {
+    print(paste("No DMAR data found for", trap_id, "- SKIPPING"))
+    next
+  }
+  
+  if (is.null(wind_data_full) || nrow(wind_data_full) == 0) {
+    print(paste("No wind data found for", wind_key, "- SKIPPING"))
+    next
+  }
+  
+  # Filter wind data to the plot range
+  min_date <- min(dmar_subset$Start_Date) - ddays(7)
+  max_date <- max(dmar_subset$End_Date) + ddays(7)
+  
+  wind_subset <- wind_data_full %>%
+    filter(Date >= min_date & Date <= max_date)
+  
+  if (nrow(wind_subset) == 0) {
+    print(paste("No overlapping wind data found for", trap_id, "in the date range - SKIPPING"))
+    next
+  }
+
+  # --- Calculate Scale Factor for Dual Axis ---
+  max_dmar <- max(dmar_subset$DMAR_col, 0, na.rm = TRUE)
+  max_wind <- max(wind_subset$wind_speed, 0, na.rm = TRUE)
+  
+  # Handle cases where max is 0 to avoid dividing by zero
+  if (max_wind == 0 | max_dmar == 0) {
+    # If no DMAR data, just set scale to 1. If no wind, also 1.
+    scale_factor <- 1
+    # If DMAR is 0 but wind is not, we still want to show the wind plot
+    if (max_dmar == 0 & max_wind > 0) {
+      max_dmar <- 1 # Set a nominal max DMAR to scale against
+      scale_factor <- max_dmar / max_wind
+    }
+  } else {
+    # Scale factor to make the top of wind graph match top of DMAR graph
+    scale_factor <- max_dmar / max_wind 
+  }
+  
+  # --- Create the Plot ---
+  
+  plot_title <- paste("DMAR vs. Daily Wind Speed -", trap_id, "(", site_name, ")")
+  # Use wind_key in subtitle to be clear about the source
+  plot_subtitle <- paste("Wind data source:", wind_key, "Daily.csv")
+  
+  g <- ggplot() +
+    
+    # Plot 1: DMAR Bars (using geom_rect for exact date ranges)
+    geom_rect(
+      data = dmar_subset,
+      aes(
+        xmin = Start_Date,
+        xmax = End_Date,
+        ymin = 0,
+        ymax = DMAR_col,
+        fill = "DMAR (g/m²/day)"
+      ),
+      alpha = 0.5
+    ) +
+    
+    # Plot 2: Wind Speed Line (scaled to DMAR axis)
+    geom_line(
+      data = wind_subset,
+      aes(
+        x = Date,
+        y = wind_speed * scale_factor,
+        color = "Avg. Wind Speed (m/s)"
+      ),
+      alpha = 0.8,
+      linewidth = 0.8
+    ) +
+    
+    # --- Scales and Axes ---
+    
+    # Primary (Left) Y-Axis for DMAR
+    scale_y_continuous(
+      name = "DMAR (g/m²/day)",
+      
+      # Secondary (Right) Y-Axis for Wind
+      sec.axis = sec_axis(
+        # Undo the scaling factor
+        transform = ~ . / scale_factor,
+        name = "Avg. Wind Speed (m/s)"
+      )
+    ) +
+    
+    # X-Axis
+    scale_x_date(
+      name = "Date",
+      date_breaks = "2 months",
+      date_labels = "%Y-%b",
+      limits = c(min_date, max_date)
+    ) +
+    
+    # --- Labels and Theme ---
+    
+    labs(
+      title = plot_title,
+      subtitle = plot_subtitle
+    ) +
+    
+    # Manually define colors and legend title
+    scale_fill_manual(
+      name = "Metric",
+      values = c("DMAR (g/m²/day)" = "blue")
+    ) +
+    scale_color_manual(
+      name = "Metric",
+      values = c("Avg. Wind Speed (m/s)" = "red")
+    ) +
+    
+    theme_minimal() +
+    theme(
+      axis.text.x = element_text(angle = 45, hjust = 1),
+      legend.position = "top"
+    )
+  
+  # --- Save the Plot ---
+  
+  filename <- paste0("dmar_wind_", trap_id, "_", gsub(" ", "_", site_name), ".png")
+  ggsave(filename, plot = g, width = 12, height = 6)
+  print(paste("Successfully saved plot to:", filename))
+}
+
+print("--- All plots generated. ---")
+```
+
+
